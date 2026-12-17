@@ -68,3 +68,5 @@ When importing a Vosk ZIP, you may enter a trusted SHA-256 digest obtained indep
 The library displays available duration and video thumbnails, language preferences, generated-track status and whether a file is app-private or provider-managed. **Manage generated files** removes captions, notes, a generated dub or a background reference independently without deleting the source video. Provider-managed files may require their own offline availability settings.
 
 Use **Fullscreen** to move the active video and captions into a fullscreen player without reopening the media. The back button or **Exit fullscreen** restores the workspace.
+
+The target-language settings let you choose an installed offline Android TTS voice and adjust its speech-generation rate. NVIDIA voices are selected separately through live voice discovery.
