@@ -46,3 +46,5 @@ Optionally select a voice using **Discover NVIDIA speech voices** in Settings. S
 ## NVIDIA online transcription
 
 With an NVIDIA API key and a full source language tag (for example `en-US`) configured, the player offers **Transcribe with NVIDIA (online)**. After confirmation, the app decodes the first audio track locally and sends only 12-second mono WAV chunks to NVIDIA's documented Parakeet transcription endpoint, not the video file. This endpoint returns text without word timestamps, so captions use approximate chunk boundaries and require review and editing. Requests may consume quota; languages and account access are controlled by NVIDIA. The offline Vosk button never invokes this endpoint.
+
+The player has independent original and current/translated caption switches, so both can be displayed together. Caption font size, color, background opacity and timing delay are saved independently of dubbing. Captions are displayed below the video rather than overlaid.
