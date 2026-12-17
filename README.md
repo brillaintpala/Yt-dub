@@ -52,3 +52,7 @@ The player has independent original and current/translated caption switches, so 
 ## Managed direct downloads
 
 The Downloads screen can transfer an authorized public HTTPS video into app-private storage, with pause, resume, cancel, speed and estimated time. WorkManager keeps a transfer scheduled across process restarts. Resume uses HTTP Range and a strong ETag or Last-Modified validator; if the server does not provide one, a paused transfer restarts from the beginning instead of appending potentially different content. YouTube and restricted streams are not supported. Android may pause or stop long-running transfers due to system limits. Previously downloaded public files remain accessible through Android Downloads.
+
+## Automatic offline dubbing
+
+After installing the Vosk speech model, the ML Kit source/target language models and an offline Android voice, open a local video and choose **Start automatic offline dub**. The app transcribes the video, translates the resulting captions locally, and synthesizes timed speech. Each stage can be disabled independently in Settings; if transcription is off, import or generate captions first. The automatic offline pipeline does not call NVIDIA. The app must remain open during processing. Review the transcript, translation and timing: these models are not guaranteed to be accurate, and speech that cannot fit a cue can be cut off.

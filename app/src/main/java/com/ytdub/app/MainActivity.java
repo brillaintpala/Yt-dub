@@ -151,6 +151,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         Switch originalToggle=new Switch(this);originalToggle.setText("Show original captions (dual if both enabled)");originalToggle.setTextColor(TEXT);originalToggle.setChecked(prefs.getBoolean("original_captions",false));originalToggle.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("original_captions",checked).apply());c.addView(originalToggle);
         addButton(c,"Caption appearance and timing",false,this::captionSettings);
         TextView captionStatus=text("",12,MUTED); c.addView(captionStatus);
+        addButton(c,"Start automatic offline dub",true,()->runOfflineDub(captionStatus));
         addButton(c,"Transcribe video offline",true,()->transcribeVideo(captionStatus));
         addButton(c,"Transcribe with NVIDIA (online)",false,()->new AlertDialog.Builder(this).setTitle("Send audio to NVIDIA?").setMessage("The selected video's audio will be sent to NVIDIA in short chunks, which may consume quota. The video is not uploaded. Captions will have approximate chunk timings.").setNegativeButton("Cancel",null).setPositiveButton("Transcribe",(d,w)->transcribeNvidia(captionStatus)).show());
         addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
@@ -249,6 +250,29 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         addButton(other,"Open official Vosk model catalog",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://alphacephei.com/vosk/models")));}catch(Exception e){toast("No browser available.");}});
         addButton(other,"Import downloaded Vosk model ZIP",true,()->{if(speechBusy){toast("A speech operation is running.");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_VOSK);});
         addButton(other,"Remove speech model",false,()->{if(speechBusy){toast("A speech operation is running.");return;}new AlertDialog.Builder(this).setMessage("Remove the installed speech model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{VoskModelManager.delete(model);show("Offline Models");}).show();});
+    }
+    /** Explicitly offline: Vosk, downloaded ML Kit models, and an installed Android TTS voice. */
+    private void runOfflineDub(TextView status) {
+        if(current==null||speechBusy||generating){toast("Open a video and wait for ongoing speech processing.");return;}
+        final boolean transcribe=prefs.getBoolean("auto_transcribe",true),translate=prefs.getBoolean("auto_translate",true),speak=prefs.getBoolean("auto_voice",true);
+        if(!transcribe&&!translate&&!speak){toast("Enable at least one automatic stage in Settings.");return;}
+        if(transcribe&&!VoskModelManager.installed(this).isDirectory()){toast("Import a Vosk model in Offline Models first.");return;}
+        final java.util.List<SubtitleService.Cue> existing=new java.util.ArrayList<>(cues);if(!transcribe&&existing.isEmpty()){toast("Import or generate captions first, or enable automatic transcription.");return;}
+        final Uri input=current;final String key=input.toString(),from=prefs.getString("source_language","en"),to=prefs.getString("language","en");speechBusy=true;
+        status.setText("Starting offline pipeline…");
+        processing.execute(()->{OfflineTranslationService translator=null;try{
+            java.util.List<SubtitleService.Cue> source;
+            if(transcribe){final long[] last={0};source=VideoTranscriptionService.transcribe(getApplicationContext(),input,(position,duration)->{long now=android.os.SystemClock.elapsedRealtime();if(now-last[0]>700){last[0]=now;runOnUiThread(()->status.setText(String.format(Locale.ROOT,"Offline transcription: %d:%02d",position/60000,(position/1000)%60)));}});}else source=existing;
+            String sourceSrt=SubtitleService.format(source);if(transcribe)prefs.edit().putString("original_subtitle:"+key,sourceSrt).apply();
+            java.util.List<SubtitleService.Cue> result=new java.util.ArrayList<>();
+            if(translate&&!Locale.forLanguageTag(from).getLanguage().equals(Locale.forLanguageTag(to).getLanguage())) {
+                translator=new OfflineTranslationService(from,to);
+                int i=0;for(SubtitleService.Cue cue:source){if(Thread.currentThread().isInterrupted())throw new InterruptedException("Cancelled");String cache="offline-translation:"+hash(from+"\n"+to+"\n"+cue.text);String text=prefs.getString(cache,null);if(text==null){text=com.google.android.gms.tasks.Tasks.await(translator.translate(cue.text));prefs.edit().putString(cache,text).apply();}result.add(new SubtitleService.Cue(cue.start,cue.end,text));int progress=++i;runOnUiThread(()->status.setText("Offline translation "+progress+" / "+source.size()));}
+            }else result.addAll(source);
+            if(speak)SubtitleService.validateDub(result,android.speech.tts.TextToSpeech.getMaxSpeechInputLength());
+            prefs.edit().putString("subtitle:"+key,SubtitleService.format(result)).apply();
+            runOnUiThread(()->{speechBusy=false;if(current==null||!key.equals(current.toString())||!"Dub Video".equals(page)){status.setText("Offline captions saved. Reopen the video to generate speech.");return;}if(transcribe)originalCues=new java.util.ArrayList<>(source);cues=result;if(speak)generateTimedDub(key,status);else status.setText("Offline processing complete. Captions saved; voice generation is disabled.");});
+        }catch(Exception e){runOnUiThread(()->{speechBusy=false;status.setText("Offline pipeline stopped: "+e.getMessage()+". Check installed models and language settings.");});}finally{if(translator!=null)translator.close();}});
     }
     private void transcribeNvidia(TextView status) {
         if(current==null||speechBusy){toast("Open a video and wait for any speech operation to finish.");return;}
@@ -396,6 +420,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void settings() {
         title("Preferences","Make it yours","Playback and text-to-speech preferences are saved on this device.");
         LinearLayout c=card(body); label(c,"PLAYBACK",11,ACCENT); gap(c,8); Switch audio=new Switch(this); audio.setText("Original audio"); audio.setTextColor(TEXT); audio.setChecked(prefs.getBoolean("audio",true)); audio.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("audio",checked).apply()); c.addView(audio); gap(c,14); label(c,"Playback speed",14,TEXT); Spinner speed=new Spinner(this); String[] speeds={"0.75×","1.0×","1.25×","1.5×","2.0×"}; float[] values={.75f,1f,1.25f,1.5f,2f}; ArrayAdapter<String> sa=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,speeds); speed.setAdapter(sa); int selected=1; for(int i=0;i<values.length;i++)if(values[i]==prefs.getFloat("speed",1f))selected=i; speed.setSelection(selected); speed.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){ public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){prefs.edit().putFloat("speed",values[pos]).apply();} public void onNothingSelected(android.widget.AdapterView<?> p){} }); c.addView(speed); gap(c,8); label(c,"Changes apply the next time a video is opened.",12,MUTED);
+        gap(body,16);LinearLayout stages=card(body);label(stages,"AUTOMATIC OFFLINE PIPELINE",11,ACCENT);gap(stages,8);label(stages,"Select independent stages for Start automatic offline dub. No cloud AI calls are made.",13,MUTED);gap(stages,8);
+        for(String[] item:new String[][]{{"auto_transcribe","Transcribe video", "true"},{"auto_translate","Translate captions on device","true"},{"auto_voice","Generate offline speech", "true"}}){Switch toggle=new Switch(this);toggle.setText(item[1]);toggle.setTextColor(TEXT);toggle.setChecked(prefs.getBoolean(item[0],Boolean.parseBoolean(item[2])));toggle.setOnCheckedChangeListener((button,checked)->prefs.edit().putBoolean(item[0],checked).apply());stages.addView(toggle);}
         gap(body,16); LinearLayout ai=card(body); label(ai,"NVIDIA AI TRANSLATION",11,ACCENT); gap(ai,8); label(ai,"API credential",15,TEXT); gap(ai,6);
         label(ai,"Your key is encrypted with Android Keystore. Translation sends transcript text to NVIDIA and may consume your quota. Models and prices depend on your account.",13,MUTED); gap(ai,10);
         EditText apiKey=input("Paste NVIDIA API key"); apiKey.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); ai.addView(apiKey,new LinearLayout.LayoutParams(-1,dp(48)));
