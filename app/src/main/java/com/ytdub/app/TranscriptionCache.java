@@ -27,5 +27,5 @@ final class TranscriptionCache {
             if(size<0||modified<=0)return null;String value=uri+"\n"+size+"\n"+modified+"\n"+provider;byte[] hash=MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));StringBuilder name=new StringBuilder("asr-");for(byte b:hash)name.append(String.format(Locale.ROOT,"%02x",b&255));return new File(c.getCacheDir(),name+".srt");
         }catch(Exception e){return null;}
     }
-    static String voskVersion(Context c){File model=new File(VoskModelManager.installed(c),"am/final.mdl");return "vosk-0.3.47:"+model.length()+":"+model.lastModified();}
+    static String voskVersion(Context c){File root=VoskModelManager.installed(c), marker=new File(root,".ytdub-model-id");try(FileInputStream in=new FileInputStream(marker)){byte[] bytes=new byte[64];int n=in.read(bytes);String id=new String(bytes,0,n,StandardCharsets.UTF_8);if(id.matches("[a-f0-9-]{36}"))return "vosk-0.3.47:"+id;}catch(Exception ignored){}File model=new File(root,"am/final.mdl");return "vosk-legacy-0.3.47:"+model.length()+":"+model.lastModified();}
 }

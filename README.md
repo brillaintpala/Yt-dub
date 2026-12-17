@@ -90,3 +90,5 @@ For videos that permit embedding, **Watch embedded** uses YouTube's official no-
 NVIDIA requests retry selected temporary HTTP and network errors with bounded exponential backoff. A timeout can occur after the provider has processed a request, so a retry may consume additional quota.
 
 The CI device test downloads a checksum-pinned Vosk English model and upstream Vosk test speech solely as test fixtures. It verifies offline model import and transcription on an Android emulator; these fixtures are not bundled into the released app.
+
+Speech model imports copy the chosen archive into app-private temporary storage and verify that exact copy before extraction, preventing a changing document provider from substituting unverified bytes. Imports require temporary free storage for both the archive and extracted model.
