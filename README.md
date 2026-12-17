@@ -62,3 +62,5 @@ The player also exposes original-audio volume and available embedded audio track
 For background preservation, the player can link and play a separately prepared background-audio track alongside the dub, synchronized to the video position. Import an authorized track that begins at the same time as the video and disable original audio if needed. The app does not automatically separate music or effects from dialogue; without an imported background track, original audio can instead be mixed with the dub.
 
 **Start automatic dub** offers three explicitly selected modes: offline (Vosk + ML Kit + Android voice), hybrid (Vosk + NVIDIA text translation + Android voice), or online (NVIDIA transcription, translation and speech). The app asks before transmitting audio or text. Enabled pipeline stages are controlled independently in Settings. Online transcription uses coarse twelve-second boundaries and all results require review.
+
+When importing a Vosk ZIP, you may enter a trusted SHA-256 digest obtained independently from the model distributor. The archive is checked before extraction; without a digest, only structural and Vosk model-load validation is performed.

@@ -12,7 +12,13 @@ final class VoskModelManager {
     static File installed(Context c){return new File(c.getFilesDir(),"vosk-model");}
     static void delete(File root) {if(root.isDirectory()){File[] files=root.listFiles(); if(files!=null)for(File f:files)delete(f);} root.delete();}
     static long size(File root) {if(root.isFile())return root.length();long sum=0; File[] files=root.listFiles();if(files!=null)for(File f:files)sum+=size(f);return sum;}
-    static void install(Context c, Uri uri, Progress progress) throws Exception {
+    static void install(Context c, Uri uri, String expectedHash, Progress progress) throws Exception {
+        String expected=expectedHash==null?"":expectedHash.trim().toLowerCase(java.util.Locale.ROOT);
+        if(!expected.isEmpty()) {
+            if(!expected.matches("[0-9a-f]{64}"))throw new IOException("SHA-256 must be 64 hexadecimal characters");
+            progress.update("Verifying SHA-256…");
+            try(InputStream in=c.getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Cannot read model archive");String actual=sha256(in);if(!expected.equals(actual))throw new IOException("Model archive SHA-256 does not match");}
+        }
         File temp=new File(c.getFilesDir(),"vosk-import-"+System.nanoTime()); if(!temp.mkdir())throw new IOException("Cannot create model directory");
         try {
             String base=temp.getCanonicalPath()+File.separator; long total=0;int entries=0;
@@ -40,5 +46,6 @@ final class VoskModelManager {
             delete(backup);
         } finally {delete(temp);}
     }
+    static String sha256(InputStream in)throws Exception {java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");byte[] b=new byte[32768];int n;long total=0;while((n=in.read(b))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Verification interrupted");total+=n;if(total>LIMIT)throw new IOException("Archive exceeds 2 GB limit");digest.update(b,0,n);}StringBuilder out=new StringBuilder();for(byte value:digest.digest())out.append(String.format(java.util.Locale.ROOT,"%02x",value&255));return out.toString();}
     private static File find(File root,int depth){if(new File(root,"am/final.mdl").isFile()&&new File(root,"conf/model.conf").isFile())return root;if(depth>=3)return null;File[] children=root.listFiles();if(children!=null)for(File child:children)if(child.isDirectory()){File found=find(child,depth+1);if(found!=null)return found;}return null;}
 }
