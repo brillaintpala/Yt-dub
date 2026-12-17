@@ -56,3 +56,5 @@ The Downloads screen can transfer an authorized public HTTPS video into app-priv
 ## Automatic offline dubbing
 
 After installing the Vosk speech model, the ML Kit source/target language models and an offline Android voice, open a local video and choose **Start automatic offline dub**. The app transcribes the video, translates the resulting captions locally, and synthesizes timed speech. Each stage can be disabled independently in Settings; if transcription is off, import or generate captions first. The automatic offline pipeline does not call NVIDIA. The app must remain open during processing. Review the transcript, translation and timing: these models are not guaranteed to be accurate, and speech that cannot fit a cue can be cut off.
+
+The player also exposes original-audio volume and available embedded audio tracks. Picture-in-picture is offered only when Android reports device support; hardware keyboard space and arrow keys control playback and seeking. Device and media-format support varies.
