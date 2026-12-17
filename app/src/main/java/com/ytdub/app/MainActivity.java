@@ -48,6 +48,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private MediaPlayer videoPlayer;
     private MediaPlayer background;
     private boolean pipStarting;
+    private boolean autoStartNext;
     private MediaPlayer dub;
     private LocalMediaServer mediaServer;
     private TimedDubPlayer timedDub;
@@ -162,7 +163,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if(current==null) { LinearLayout c=card(body); label(c,"No video selected",18,TEXT); label(c,"Choose a video to start watching.",14,MUTED); addButton(c,"Open a video file",true,this::pick); return; }
         LinearLayout c=card(body); label(c,displayName(current),16,TEXT); gap(c,12);
         video=new VideoView(this); video.setBackgroundColor(Color.BLACK); c.addView(video,new LinearLayout.LayoutParams(-1,dp(210))); captions=text("",prefs.getInt("caption_size",16),prefs.getInt("caption_color",TEXT)); captions.setGravity(Gravity.CENTER); captions.setPadding(dp(8),dp(6),dp(8),dp(6)); captions.setBackgroundColor((prefs.getInt("caption_opacity",100)*255/100)<<24); c.addView(captions,new LinearLayout.LayoutParams(-1,-2)); try {String sub=prefs.getString("subtitle:"+current,""); if(!sub.isEmpty()) cues=SubtitleService.parse(sub); String original=prefs.getString("original_subtitle:"+current,"");if(!original.isEmpty())originalCues=SubtitleService.parse(original);} catch(Exception ignored) {} MediaController mc=new MediaController(this); mc.setAnchorView(video); video.setMediaController(mc);
-        Uri playing=current; video.setOnPreparedListener(mp->{ videoPlayer=mp; prepared=true; video.setBackgroundColor(Color.TRANSPARENT); int pos=prefs.getInt("pos:"+playing,0); if(pos>0) video.seekTo(pos); float volume=prefs.getBoolean("audio",true)?prefs.getInt("original_volume",100)/100f:0f; mp.setVolume(volume,volume); try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(prefs.getFloat("speed",1f))); } catch(Exception ignored) {} loadDub(); loadBackground(); handler.removeCallbacks(syncDub); handler.post(syncDub); });
+        Uri playing=current; video.setOnPreparedListener(mp->{ videoPlayer=mp; prepared=true; video.setBackgroundColor(Color.TRANSPARENT); int pos=prefs.getInt("pos:"+playing,0); if(pos>0) video.seekTo(pos); float volume=prefs.getBoolean("audio",true)?prefs.getInt("original_volume",100)/100f:0f; mp.setVolume(volume,volume); try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(prefs.getFloat("speed",1f))); } catch(Exception ignored) {} loadDub(); loadBackground(); handler.removeCallbacks(syncDub); handler.post(syncDub); if(autoStartNext){autoStartNext=false;video.start();} });
         video.setOnErrorListener((mp,what,extra)->{ prepared=false; if(mediaServer!=null){mediaServer.close();mediaServer=null;toast("Local streaming unavailable; trying direct playback.");video.setVideoURI(current);} else toast("Unable to play this video. Check file access and format."); return true; }); try {mediaServer=new LocalMediaServer(new ContentMediaSource(this,current));video.setVideoURI(Uri.parse(mediaServer.url()));} catch(Exception e){video.setVideoURI(current);toast("Using direct playback: file provider does not support local range streaming.");}
         addButton(c,"Play / pause",true,()->{ if(video!=null) { if(video.isPlaying()) video.pause(); else video.start(); } });
         LinearLayout row=new LinearLayout(this); c.addView(row); Button back=button("−10 sec",false,()->seek(-10000)); Button forward=button("+10 sec",false,()->seek(10000)); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,dp(44),1); rp.setMargins(0,dp(8),dp(5),0); row.addView(back,rp); LinearLayout.LayoutParams rp2=new LinearLayout.LayoutParams(0,dp(44),1); rp2.setMargins(dp(5),dp(8),0,0); row.addView(forward,rp2);
@@ -262,6 +263,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         LinearLayout card=card(body);label(card,"NEW DOWNLOAD",11,ACCENT);gap(card,8);label(card,"Direct video URL",18,TEXT);gap(card,8);label(card,"YouTube and restricted streams are not supported. Download only media you have permission to save.",13,MUTED);gap(card,12);
         EditText url=input("https://example.com/video.mp4");card.addView(url,new LinearLayout.LayoutParams(-1,dp(48)));
         Switch automatic=new Switch(this);automatic.setText("Open automatically after download");automatic.setTextColor(TEXT);automatic.setChecked(prefs.getBoolean("auto_open_download",false));automatic.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("auto_open_download",checked).apply());gap(card,8);card.addView(automatic);
+        Switch playOnOpen=new Switch(this);playOnOpen.setText("Start playback when opening a download");playOnOpen.setTextColor(TEXT);playOnOpen.setChecked(prefs.getBoolean("auto_play_download",false));playOnOpen.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("auto_play_download",checked).apply());gap(card,8);card.addView(playOnOpen);
         addButton(card,"Start download",true,()->{
             String value=url.getText().toString().trim(),state=transfer.getString("state","");if(state.equals("running")){toast("Pause or cancel the current transfer first.");return;}if(value.isEmpty()){toast("Enter a direct HTTPS URL.");return;}
             try{java.net.URI parsed=new java.net.URI(value);if(!"https".equalsIgnoreCase(parsed.getScheme())||parsed.getHost()==null||parsed.getUserInfo()!=null){toast("Enter a valid direct HTTPS URL.");return;}}catch(Exception e){toast("Enter a valid direct HTTPS URL.");return;}
@@ -289,7 +291,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
     private void openManagedDownload(String id) {
         File file=DownloadWorker.completed(this,id);if(!file.isFile()){toast("Downloaded file is unavailable.");return;}
-        try{Uri uri=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".files",file);open(uri,"Downloaded video");}catch(Exception e){toast("Cannot open downloaded video: "+e.getMessage());}
+        try{Uri uri=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".files",file);autoStartNext=prefs.getBoolean("auto_play_download",false);open(uri,"Downloaded video");}catch(Exception e){toast("Cannot open downloaded video: "+e.getMessage());}
     }
     private OfflineTranslationService offlineTranslator() {return new OfflineTranslationService(prefs.getString("source_language","en"),prefs.getString("language","en"));}
     private void models() {

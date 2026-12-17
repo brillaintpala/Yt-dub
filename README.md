@@ -74,3 +74,5 @@ The target-language settings let you choose an installed offline Android TTS voi
 **Export dubbed audio as WAV** writes a separate speech track to a location you choose. Timed cue files are stitched incrementally with silence and timing fit. Export supports consistent 16-bit mono/stereo PCM WAV cues; Android engines that produce another WAV encoding cannot be stitched and will show an error. The exported track does not include original or background audio.
 
 Settings includes an **offline-only** switch that blocks new NVIDIA AI jobs and discovery requests. It does not cancel requests already in progress or block explicit model downloads. Video transcription, translation and speech in the offline pipeline remain on-device.
+
+Download auto-open and automatic playback are separate switches. When the Downloads screen observes completion, auto-open loads the file; playback starts only if its separate switch is enabled.
