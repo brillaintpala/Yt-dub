@@ -42,6 +42,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private final ExecutorService processing = Executors.newSingleThreadExecutor();
     private boolean speechBusy;
     private MediaPlayer dub;
+    private LocalMediaServer mediaServer;
     private TimedDubPlayer timedDub;
     private SecureKeyStore secure;
     private boolean generating;
@@ -87,7 +88,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private void title(String eyebrow,String title,String description) { label(body,eyebrow.toUpperCase(Locale.ROOT),11,ACCENT); gap(body,8); body.addView(heading(title)); gap(body,7); label(body,description,14,MUTED); gap(body,22); }
     private void show(String dest) {
-        savePosition(); handler.removeCallbacks(syncDub); captions=null; dubToggle=null; cues=java.util.Collections.emptyList(); releaseDub(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
+        savePosition(); if(mediaServer!=null){mediaServer.close();mediaServer=null;} handler.removeCallbacks(syncDub); captions=null; dubToggle=null; cues=java.util.Collections.emptyList(); releaseDub(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
         page=dest; root=column(); root.setBackgroundColor(BG); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(20),dp(18),dp(20),dp(14));
         TextView brand=text("◉  DUB STUDIO",16,TEXT); brand.setTypeface(null,Typeface.BOLD); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1)); TextView badge=text("ANDROID  /  PREVIEW",10,ACCENT); top.addView(badge); root.addView(top);
@@ -118,10 +119,20 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void home() {
         title("Your creative workspace","Make every story travel.","A quieter place to watch, write and prepare your next dub.");
         LinearLayout c=card(body); label(c,"START WITH A VIDEO",11,ACCENT); gap(c,10); label(c,"Bring your own media",21,TEXT); gap(c,7); label(c,"Open a local video for offline playback, or visit a YouTube link in its official player.",14,MUTED);
-        addButton(c,"Open a video file  ↗",true,this::pick); gap(c,15); EditText url=input("Paste a YouTube URL"); c.addView(url,new LinearLayout.LayoutParams(-1,dp(48))); addButton(c,"Open on YouTube",false,()->openYoutube(url.getText().toString().trim()));
+        addButton(c,"Open a video file  ↗",true,this::pick); gap(c,15); EditText url=input("Paste a YouTube URL"); c.addView(url,new LinearLayout.LayoutParams(-1,dp(48))); TextView metadataStatus=text("",13,MUTED); gap(c,10);c.addView(metadataStatus); ImageView thumbnail=new ImageView(this); thumbnail.setAdjustViewBounds(true); c.addView(thumbnail,new LinearLayout.LayoutParams(-1,-2));
+        addButton(c,"Fetch video information",true,()->fetchYoutubeInfo(url.getText().toString().trim(),metadataStatus,thumbnail));
+        addButton(c,"Open on YouTube",false,()->openYoutube(url.getText().toString().trim()));
         gap(body,22); LinearLayout info=card(body); label(info,"✦  PREVIEW BUILD",11,ACCENT); gap(info,9); label(info,"Translate and create a voice track",17,TEXT); gap(info,6); label(info,"Provide a transcript, translate with NVIDIA, then generate speech on your device. Video transcription is not yet available.",14,MUTED); addButton(info,"Explore your library  →",false,()->show("Library"));
     }
-    private void openYoutube(String value) { try { Uri u=Uri.parse(value); String host=u.getHost(); if(!"https".equalsIgnoreCase(u.getScheme())||host==null||!(host.equalsIgnoreCase("youtube.com")||host.equalsIgnoreCase("www.youtube.com")||host.equalsIgnoreCase("m.youtube.com")||host.equalsIgnoreCase("youtu.be"))) { toast("Enter a valid HTTPS YouTube URL."); return; } startActivity(new Intent(Intent.ACTION_VIEW,u)); } catch(Exception e) { toast("No app available to open this link."); } }
+    private void fetchYoutubeInfo(String url,TextView status,ImageView thumbnail) {
+        try{YouTubeMetadataService.videoId(url);}catch(Exception e){toast(e.getMessage());return;}
+        status.setText("Fetching public video information…"); thumbnail.setImageDrawable(null);
+        network.execute(()->{try{YouTubeMetadataService.Metadata info=YouTubeMetadataService.fetch(url);android.graphics.Bitmap image=null;
+            try{byte[] bytes=YouTubeMetadataService.thumbnail(info.thumbnail);android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=2;image=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);}catch(Exception ignored){}
+            final android.graphics.Bitmap result=image;runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){status.setText(info.title+"\n"+info.author+"\nDuration and audio tracks are not provided by YouTube oEmbed. Use the official player for streaming.");if(result!=null)thumbnail.setImageBitmap(result);}});
+        }catch(Exception e){runOnUiThread(()->status.setText("Could not fetch video information: "+e.getMessage()));}});
+    }
+    private void openYoutube(String value) {try {String id=YouTubeMetadataService.videoId(value);startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.youtube.com/watch?v="+id)));}catch(IllegalArgumentException e){toast(e.getMessage());}catch(Exception e){toast("No app available to open this link.");}}
     private void player() {
         title("Studio / Player","Your dubbing workspace","Play your media and work with transcript notes.");
         if(current==null) { String saved=prefs.getString("current",null); if(saved!=null) current=Uri.parse(saved); }
@@ -129,7 +140,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         LinearLayout c=card(body); label(c,displayName(current),16,TEXT); gap(c,12);
         video=new VideoView(this); video.setBackgroundColor(Color.BLACK); c.addView(video,new LinearLayout.LayoutParams(-1,dp(210))); captions=text("",16,TEXT); captions.setGravity(Gravity.CENTER); captions.setPadding(dp(8),dp(6),dp(8),dp(6)); captions.setBackgroundColor(Color.BLACK); c.addView(captions,new LinearLayout.LayoutParams(-1,-2)); try {String sub=prefs.getString("subtitle:"+current,""); if(!sub.isEmpty()) cues=SubtitleService.parse(sub);} catch(Exception ignored) {} MediaController mc=new MediaController(this); mc.setAnchorView(video); video.setMediaController(mc);
         Uri playing=current; video.setOnPreparedListener(mp->{ prepared=true; video.setBackgroundColor(Color.TRANSPARENT); int pos=prefs.getInt("pos:"+playing,0); if(pos>0) video.seekTo(pos); mp.setVolume(prefs.getBoolean("audio",true)?1:0,prefs.getBoolean("audio",true)?1:0); try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(prefs.getFloat("speed",1f))); } catch(Exception ignored) {} loadDub(); handler.removeCallbacks(syncDub); handler.post(syncDub); });
-        video.setOnErrorListener((mp,what,extra)->{ prepared=false; toast("Unable to play this video. Check file access and format."); return true; }); video.setVideoURI(current);
+        video.setOnErrorListener((mp,what,extra)->{ prepared=false; toast("Unable to play this video. Check file access and format."); return true; }); try {mediaServer=new LocalMediaServer(new ContentMediaSource(this,current));video.setVideoURI(Uri.parse(mediaServer.url()));} catch(Exception e){video.setVideoURI(current);toast("Using direct playback: file provider does not support local range streaming.");}
         addButton(c,"Play / pause",true,()->{ if(video!=null) { if(video.isPlaying()) video.pause(); else video.start(); } });
         LinearLayout row=new LinearLayout(this); c.addView(row); Button back=button("−10 sec",false,()->seek(-10000)); Button forward=button("+10 sec",false,()->seek(10000)); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,dp(44),1); rp.setMargins(0,dp(8),dp(5),0); row.addView(back,rp); LinearLayout.LayoutParams rp2=new LinearLayout.LayoutParams(0,dp(44),1); rp2.setMargins(dp(5),dp(8),0,0); row.addView(forward,rp2);
         gap(c,12); label(c,"Use the player controls to seek. Playback position is saved on leaving.",12,MUTED);
@@ -327,5 +338,5 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         gap(body,16); LinearLayout voice=card(body); label(voice,"TARGET LANGUAGE AND TEXT-TO-SPEECH",11,ACCENT); gap(voice,8); label(voice,"Language tag",15,TEXT); gap(voice,7); label(voice,"For example en, hi, ml or es. Voice data must be installed in Android settings.",13,MUTED); gap(voice,9); EditText lang=input("en"); lang.setText(prefs.getString("language","en")); voice.addView(lang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(voice,"Save language",false,()->{ String value=lang.getText().toString().trim(); if(value.isEmpty()||Locale.forLanguageTag(value).getLanguage().isEmpty()) { toast("Enter a valid language tag."); return; } prefs.edit().putString("language",value).apply(); toast("Language saved."); }); addButton(voice,"Android voice settings",false,()->{ try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch(Exception e) { toast("Open text-to-speech settings on your device."); } });
     }
     @Override protected void onPause() { savePosition(); if(video!=null && video.isPlaying()) video.pause(); if(dub!=null && dub.isPlaying()) dub.pause(); if(timedDub!=null) timedDub.release(); super.onPause(); }
-    @Override protected void onDestroy() { if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); processing.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onDestroy() { if(mediaServer!=null)mediaServer.close(); if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); processing.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 }

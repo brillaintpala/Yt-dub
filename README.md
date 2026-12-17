@@ -6,14 +6,14 @@ An early Android foundation for a video dubbing application. This repository sta
 
 - Open a video using Android's document picker, with persistent access where the provider permits it. Play, pause, seek, change speed and volume, and resume the last position. Local files work offline.
 - Keep references to opened videos in a small on-device library and remove references without deleting the source file.
-- Open valid YouTube links in the YouTube app or browser. YouTube playback is handled by the official client, not downloaded or embedded.
+- Fetch public YouTube titles, channel names and thumbnails via oEmbed, and open valid YouTube links in the YouTube app or browser. YouTube playback is handled by the official client, not downloaded or embedded.
 - Download direct HTTPS video files that you are authorized to download using Android Download Manager; check actual system status and open a completed download. The system handles transfer and network interruptions. YouTube URLs are not accepted by this downloader.
 - Edit and save original/translated notes per video and speak the translated text using an installed Android text-to-speech voice. Notes can be translated with NVIDIA and synthesized as untimed speech; imported subtitles can also be translated and used for timed offline speech. TTS availability and offline behavior depend on the selected Android engine and installed voice data.
 - Persist settings locally. An optional NVIDIA API key is stored encrypted using Android Keystore.
 
 ## Not yet implemented
 
-background separation, embedded captions, YouTube metadata/audio track discovery, a local HTTP range server, and full download pause/cancel/progress controls are not implemented. Android's media framework streams and seeks content URIs directly; it is not a local HTTP server. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
+background separation, embedded captions, YouTube duration/audio track discovery, and full download pause/cancel/progress controls are not implemented. Seekable content URIs are served through a loopback-only, random-token local HTTP endpoint with byte-range support. Providers that cannot expose seekable files fall back to direct Android media playback. The server does not enable cross-origin browser access. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
 
 ## Build / preview release
 
