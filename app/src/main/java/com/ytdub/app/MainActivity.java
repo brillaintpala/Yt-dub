@@ -215,7 +215,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         Dialog dialog=new Dialog(this,android.R.style.Theme_Black_NoTitleBar_Fullscreen);fullscreenDialog=dialog;FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(Color.BLACK);frame.addView(player,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);cp.bottomMargin=dp(60);frame.addView(subtitle,cp);
         Button close=button("Exit fullscreen",false,dialog::dismiss);FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-2,dp(44),Gravity.TOP|Gravity.END);bp.setMargins(dp(8),dp(8),dp(8),dp(8));frame.addView(close,bp);dialog.setContentView(frame);
-        dialog.setOnDismissListener(d->{frame.removeView(player);frame.removeView(subtitle);parent.addView(player,Math.min(videoIndex,parent.getChildCount()),vp);subtitleParent.addView(subtitle,Math.min(captionIndex,subtitleParent.getChildCount()),sp);fullscreenDialog=null;});dialog.show();
+        dialog.setOnDismissListener(d->{frame.removeView(player);frame.removeView(subtitle);if(parent==subtitleParent&&captionIndex<videoIndex){subtitleParent.addView(subtitle,Math.min(captionIndex,subtitleParent.getChildCount()),sp);parent.addView(player,Math.min(videoIndex,parent.getChildCount()),vp);}else{parent.addView(player,Math.min(videoIndex,parent.getChildCount()),vp);subtitleParent.addView(subtitle,Math.min(captionIndex,subtitleParent.getChildCount()),sp);}fullscreenDialog=null;});dialog.show();
     }
     private void selectAudioTrack() {
         if(videoPlayer==null||!prepared){toast("Wait for the video to load.");return;}
