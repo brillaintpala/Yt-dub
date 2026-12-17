@@ -137,6 +137,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         TextView captionStatus=text("",12,MUTED); c.addView(captionStatus);
         addButton(c,"Transcribe video offline",true,()->transcribeVideo(captionStatus));
         addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
+        addButton(c,"Edit timed captions",false,()->{
+            if(cues.isEmpty()){toast("Import or transcribe captions first.");return;}
+            EditText editor=input("SRT captions");editor.setSingleLine(false);editor.setMinLines(10);editor.setGravity(Gravity.TOP);editor.setText(SubtitleService.format(cues));
+            new AlertDialog.Builder(this).setTitle("Edit captions (SRT)").setView(editor).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{try{String text=editor.getText().toString();java.util.List<SubtitleService.Cue> updated=SubtitleService.parse(text);prefs.edit().putString("subtitle:"+current,text).apply();cues=updated;toast("Captions saved.");}catch(Exception e){toast("Invalid captions: "+e.getMessage());}}).show();
+        });
         addButton(c,"Export captions as SRT",false,()->{if(cues.isEmpty()){toast("No captions to export.");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/x-subrip");i.putExtra(Intent.EXTRA_TITLE,"captions.srt");startActivityForResult(i,EXPORT_SUBTITLE);});
         addButton(c,"Translate captions on device",false,()->offlineCaptions(captionStatus));
         addButton(c,"Translate imported captions with NVIDIA",false,()->translateCaptions(captionStatus));
@@ -188,7 +193,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }).addOnFailureListener(e->status.setText("Could not list models: "+e.getMessage()));
         });
         gap(body,16);LinearLayout other=card(body);label(other,"OFFLINE SPEECH RECOGNITION",11,ACCENT);gap(other,8);label(other,"Vosk speech model",18,TEXT);gap(other,8);
-        File model=VoskModelManager.installed(this); label(other,model.exists()?String.format(Locale.ROOT,"Installed · %.1f MB",VoskModelManager.size(model)/1048576.0):"No model installed.",14,MUTED); gap(other,6); label(other,"Download an authorized Vosk model ZIP for the video's spoken language, then import it. For example, small US English is about 40 MB compressed. Recognition runs entirely on this device.",13,MUTED);
+        File model=VoskModelManager.installed(this); label(other,String.format(Locale.ROOT,"Available storage: %.1f GB",getFilesDir().getUsableSpace()/1073741824.0),13,MUTED); gap(other,6); label(other,model.exists()?String.format(Locale.ROOT,"Installed · %.1f MB",VoskModelManager.size(model)/1048576.0):"No model installed.",14,MUTED); gap(other,6); label(other,"Download an authorized Vosk model ZIP for the video's spoken language, then import it. For example, small US English is about 40 MB compressed. Recognition runs entirely on this device.",13,MUTED);
         addButton(other,"Open official Vosk model catalog",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://alphacephei.com/vosk/models")));}catch(Exception e){toast("No browser available.");}});
         addButton(other,"Import downloaded Vosk model ZIP",true,()->{if(speechBusy){toast("A speech operation is running.");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_VOSK);});
         addButton(other,"Remove speech model",false,()->{if(speechBusy){toast("A speech operation is running.");return;}new AlertDialog.Builder(this).setMessage("Remove the installed speech model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{VoskModelManager.delete(model);show("Offline Models");}).show();});

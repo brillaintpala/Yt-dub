@@ -13,7 +13,7 @@ An early Android foundation for a video dubbing application. This repository sta
 
 ## Not yet implemented
 
-background separation, subtitle export and embedded captions, YouTube metadata/audio track discovery, a local HTTP range server, and full download pause/cancel/progress controls are not implemented. Android's media framework streams and seeks content URIs directly; it is not a local HTTP server. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
+background separation, embedded captions, YouTube metadata/audio track discovery, a local HTTP range server, and full download pause/cancel/progress controls are not implemented. Android's media framework streams and seeks content URIs directly; it is not a local HTTP server. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
 
 ## Build / preview release
 
@@ -29,7 +29,7 @@ In Settings, save an NVIDIA Build API key and choose a model from the live NVIDI
 
 Select a language tag and install an offline Android TTS voice for it, then generate a speech track from the translated text. The app only chooses voices reported by Android as offline-capable. Engine behavior and voice installation depend on the device; review the engine's privacy policy. Generated audio is stored in private app storage and can be played as a separate track or deleted without touching the video. The untimed notes track starts at the video beginning. For timed dubbing, import SRT/VTT captions, optionally translate them, and select **Generate timed offline dub from captions**. A separate on-device audio file is generated for each cue. The player starts each cue at its timestamp and cuts off speech at the cue end; speech can be accelerated up to 2× to fit, so long lines may still be cut off. Overlapping or out-of-order cues must be edited before generation. It does not identify speakers. Disable original audio in Settings if you don't want both tracks playing. Automatic language detection, speaker diarization and NVIDIA speech APIs are not yet implemented. Caption translation sends one request per uncached cue to NVIDIA; this can consume significant quota. No original video or audio is uploaded.
 
-SRT and WebVTT caption files can be imported into the player. They are stored per video and shown according to the player position, independently of the speech track. Styled cues, embedded captions and export are not supported.
+SRT and WebVTT caption files can be imported into the player. They are stored per video and shown according to the player position, independently of the speech track. Styled cues and embedded captions are not supported; captions can be edited and exported as SRT.
 
 ## On-device translation
 
