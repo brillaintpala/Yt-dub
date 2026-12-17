@@ -76,3 +76,5 @@ The target-language settings let you choose an installed offline Android TTS voi
 Settings includes an **offline-only** switch that blocks new NVIDIA AI jobs and discovery requests. It does not cancel requests already in progress or block explicit model downloads. Video transcription, translation and speech in the offline pipeline remain on-device.
 
 Download auto-open and automatic playback are separate switches. When the Downloads screen observes completion, auto-open loads the file; playback starts only if its separate switch is enabled.
+
+Caption appearance also supports font family and positioning above or below the video; fullscreen captions are shown over the video near its bottom.
