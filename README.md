@@ -78,3 +78,5 @@ Settings includes an **offline-only** switch that blocks new NVIDIA AI jobs and 
 Download auto-open and automatic playback are separate switches. When the Downloads screen observes completion, auto-open loads the file; playback starts only if its separate switch is enabled.
 
 Caption appearance also supports font family and positioning above or below the video; fullscreen captions are shown over the video near its bottom.
+
+The Offline Models screen samples the app's process CPU and memory usage and shows available system RAM and app storage. CPU percentage is measured relative to one core and can exceed 100% on multicore devices.

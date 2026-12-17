@@ -37,7 +37,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private String page="Home";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long downloadId = -1;
-    private Runnable transferRefresh;
+    private Runnable transferRefresh,modelStatsRefresh;
     private long transferPreviousBytes,transferPreviousTime;
     private boolean prepared;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
@@ -100,7 +100,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private void title(String eyebrow,String title,String description) { label(body,eyebrow.toUpperCase(Locale.ROOT),11,ACCENT); gap(body,8); body.addView(heading(title)); gap(body,7); label(body,description,14,MUTED); gap(body,22); }
     private void show(String dest) {
-        savePosition(); if(fullscreenDialog!=null)fullscreenDialog.dismiss(); if(transferRefresh!=null){handler.removeCallbacks(transferRefresh);transferRefresh=null;} if(mediaServer!=null){mediaServer.close();mediaServer=null;} handler.removeCallbacks(syncDub); captions=null; dubToggle=null; releaseBackground(); cues=java.util.Collections.emptyList(); originalCues=java.util.Collections.emptyList(); releaseDub(); videoPlayer=null; if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
+        savePosition(); if(fullscreenDialog!=null)fullscreenDialog.dismiss(); if(modelStatsRefresh!=null){handler.removeCallbacks(modelStatsRefresh);modelStatsRefresh=null;} if(transferRefresh!=null){handler.removeCallbacks(transferRefresh);transferRefresh=null;} if(mediaServer!=null){mediaServer.close();mediaServer=null;} handler.removeCallbacks(syncDub); captions=null; dubToggle=null; releaseBackground(); cues=java.util.Collections.emptyList(); originalCues=java.util.Collections.emptyList(); releaseDub(); videoPlayer=null; if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
         page=dest; root=column(); root.setBackgroundColor(BG); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(20),dp(18),dp(20),dp(14));
         TextView brand=text("◉  DUB STUDIO",16,TEXT); brand.setTypeface(null,Typeface.BOLD); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1)); TextView badge=text("ANDROID  /  PREVIEW",10,ACCENT); top.addView(badge); root.addView(top);
@@ -303,6 +303,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private OfflineTranslationService offlineTranslator() {return new OfflineTranslationService(prefs.getString("source_language","en"),prefs.getString("language","en"));}
     private void models() {
         title("On-device AI","Offline models","Download language models over Wi-Fi, then translate locally.");
+        TextView resources=text("Measuring device resources…",12,MUTED);body.addView(resources);gap(body,14);final long[] previousCpu={android.os.Process.getElapsedCpuTime()},previousWall={android.os.SystemClock.elapsedRealtime()};
+        modelStatsRefresh=new Runnable(){public void run(){if(!"Offline Models".equals(page))return;long now=android.os.SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime(),elapsed=now-previousWall[0];double usage=elapsed>0?100d*(cpu-previousCpu[0])/elapsed:0;previousWall[0]=now;previousCpu[0]=cpu;android.app.ActivityManager manager=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(memory);android.os.Debug.MemoryInfo[] process=manager.getProcessMemoryInfo(new int[]{android.os.Process.myPid()});long appKb=process.length>0?process[0].getTotalPss():0;resources.setText(String.format(Locale.ROOT,"App CPU: %.0f%% of one core · App RAM: %.0f MB\nAvailable RAM: %.0f MB · Storage: %.1f GB",usage,appKb/1024.0,memory.availMem/1048576.0,getFilesDir().getUsableSpace()/1073741824.0));handler.postDelayed(this,2000);}};handler.postDelayed(modelStatsRefresh,500);
+
         LinearLayout c=card(body); label(c,"ON-DEVICE TRANSLATION",11,ACCENT); gap(c,8);
         label(c,"Google ML Kit language models",18,TEXT); gap(c,8);
         label(c,"Set source and target language tags in Settings. Model download requires Wi-Fi and contacts Google. Translation uses installed models on this device.",13,MUTED); gap(c,10);
