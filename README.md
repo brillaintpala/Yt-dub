@@ -7,13 +7,13 @@ An early Android foundation for a video dubbing application. This repository sta
 - Open a video using Android's document picker, with persistent access where the provider permits it. Play, pause, seek, change speed and volume, and resume the last position. Local files work offline.
 - Keep references to opened videos in a small on-device library and remove references without deleting the source file.
 - Fetch public YouTube titles, channel names and thumbnails via oEmbed, and open valid YouTube links in the YouTube app or browser. YouTube playback is handled by the official client, not downloaded or embedded.
-- Download direct HTTPS video files that you are authorized to download using Android Download Manager; check actual system status and open a completed download. The system handles transfer and network interruptions. YouTube URLs are not accepted by this downloader.
+- Download authorized direct HTTPS video files into app-private storage with pause, resume and cancel. YouTube URLs are not accepted by this downloader.
 - Edit and save original/translated notes per video and speak the translated text using an installed Android text-to-speech voice. Notes can be translated with NVIDIA and synthesized as untimed speech; imported subtitles can also be translated and used for timed offline speech. TTS availability and offline behavior depend on the selected Android engine and installed voice data.
 - Persist settings locally. An optional NVIDIA API key is stored encrypted using Android Keystore.
 
 ## Not yet implemented
 
-background separation, embedded captions, YouTube duration/audio track discovery, and full download pause/cancel/progress controls are not implemented. Seekable content URIs are served through a loopback-only, random-token local HTTP endpoint with byte-range support. Providers that cannot expose seekable files fall back to direct Android media playback. The server does not enable cross-origin browser access. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
+background separation, embedded captions, YouTube duration/audio track discovery, are not implemented. Seekable content URIs are served through a loopback-only, random-token local HTTP endpoint with byte-range support. Providers that cannot expose seekable files fall back to direct Android media playback. The server does not enable cross-origin browser access. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
 
 ## Build / preview release
 
@@ -21,7 +21,7 @@ Android Studio with JDK 17, Android SDK 35 and Gradle 8.9: `gradle assembleDebug
 
 ## Privacy
 
-Library references, playback position, notes, and settings are stored in the app's private preferences. Files selected through the picker remain with their original provider. Downloads are managed by Android in the public Downloads collection. Removing a library entry does not erase its source. Android's text-to-speech engine may have its own network and privacy policy; select an offline voice in system settings when needed.
+Library references, playback position, notes, and settings are stored in the app's private preferences. Files selected through the picker remain with their original provider. New downloads are kept in app-private storage; earlier Android Download Manager files remain in public Downloads. Removing a library entry does not erase its source. Android's text-to-speech engine may have its own network and privacy policy; select an offline voice in system settings when needed.
 
 ## AI translation and speech track
 
@@ -48,3 +48,7 @@ Optionally select a voice using **Discover NVIDIA speech voices** in Settings. S
 With an NVIDIA API key and a full source language tag (for example `en-US`) configured, the player offers **Transcribe with NVIDIA (online)**. After confirmation, the app decodes the first audio track locally and sends only 12-second mono WAV chunks to NVIDIA's documented Parakeet transcription endpoint, not the video file. This endpoint returns text without word timestamps, so captions use approximate chunk boundaries and require review and editing. Requests may consume quota; languages and account access are controlled by NVIDIA. The offline Vosk button never invokes this endpoint.
 
 The player has independent original and current/translated caption switches, so both can be displayed together. Caption font size, color, background opacity and timing delay are saved independently of dubbing. Captions are displayed below the video rather than overlaid.
+
+## Managed direct downloads
+
+The Downloads screen can transfer an authorized public HTTPS video into app-private storage, with pause, resume, cancel, speed and estimated time. WorkManager keeps a transfer scheduled across process restarts. Resume uses HTTP Range and a strong ETag or Last-Modified validator; if the server does not provide one, a paused transfer restarts from the beginning instead of appending potentially different content. YouTube and restricted streams are not supported. Android may pause or stop long-running transfers due to system limits. Previously downloaded public files remain accessible through Android Downloads.
