@@ -54,7 +54,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private TimedDubPlayer timedDub;
     private SecureKeyStore secure;
     private boolean generating;
-    private TextView captions;
+    private TextView captions,modelImportStatus;
     private Switch dubToggle;
     private java.util.List<SubtitleService.Cue> cues = java.util.Collections.emptyList();
     private java.util.List<SubtitleService.Cue> originalCues = java.util.Collections.emptyList();
@@ -100,7 +100,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private void title(String eyebrow,String title,String description) { label(body,eyebrow.toUpperCase(Locale.ROOT),11,ACCENT); gap(body,8); body.addView(heading(title)); gap(body,7); label(body,description,14,MUTED); gap(body,22); }
     private void show(String dest) {
-        savePosition(); if(fullscreenDialog!=null)fullscreenDialog.dismiss(); if(modelStatsRefresh!=null){handler.removeCallbacks(modelStatsRefresh);modelStatsRefresh=null;} if(transferRefresh!=null){handler.removeCallbacks(transferRefresh);transferRefresh=null;} if(mediaServer!=null){mediaServer.close();mediaServer=null;} handler.removeCallbacks(syncDub); captions=null; dubToggle=null; releaseBackground(); cues=java.util.Collections.emptyList(); originalCues=java.util.Collections.emptyList(); releaseDub(); videoPlayer=null; if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
+        savePosition(); if(fullscreenDialog!=null)fullscreenDialog.dismiss(); if(modelStatsRefresh!=null){handler.removeCallbacks(modelStatsRefresh);modelStatsRefresh=null;} if(transferRefresh!=null){handler.removeCallbacks(transferRefresh);transferRefresh=null;} if(mediaServer!=null){mediaServer.close();mediaServer=null;} handler.removeCallbacks(syncDub); modelImportStatus=null; captions=null; dubToggle=null; releaseBackground(); cues=java.util.Collections.emptyList(); originalCues=java.util.Collections.emptyList(); releaseDub(); videoPlayer=null; if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
         page=dest; root=column(); root.setBackgroundColor(BG); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(20),dp(18),dp(20),dp(14));
         TextView brand=text("◉  DUB STUDIO",16,TEXT); brand.setTypeface(null,Typeface.BOLD); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1)); TextView badge=text("ANDROID  /  PREVIEW",10,ACCENT); top.addView(badge); root.addView(top);
@@ -126,7 +126,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
         if(request==PICK_VOSK && result==RESULT_OK && data!=null && data.getData()!=null){
             if(speechBusy){toast("Another speech operation is running.");return;} speechBusy=true; Uri selected=data.getData(); toast("Importing and validating speech model. Keep the app open.");
-            processing.execute(()->{try {VoskModelManager.install(getApplicationContext(),selected,prefs.getString("vosk_sha256",""),message->{});runOnUiThread(()->{speechBusy=false;toast("Speech model installed.");if("Offline Models".equals(page))show(page);});}catch(Exception e){runOnUiThread(()->{speechBusy=false;toast("Model import failed: "+e.getMessage());});}});return;
+            processing.execute(()->{try {VoskModelManager.install(getApplicationContext(),selected,prefs.getString("vosk_sha256",""),message->runOnUiThread(()->{if(modelImportStatus!=null)modelImportStatus.setText(message);}));runOnUiThread(()->{speechBusy=false;toast("Speech model installed.");if("Offline Models".equals(page))show(page);});}catch(Exception e){runOnUiThread(()->{speechBusy=false;toast("Model import failed: "+e.getMessage());});}});return;
         }
         if((request==EXPORT_SUBTITLE||request==EXPORT_VTT) && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
             try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new java.io.IOException("Cannot open export file");out.write((request==EXPORT_VTT?SubtitleService.formatVtt(cues):SubtitleService.format(cues)).getBytes(java.nio.charset.StandardCharsets.UTF_8));toast("Captions exported.");}catch(Exception e){toast("Export failed: "+e.getMessage());}return;
@@ -327,6 +327,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         });
         gap(body,16);LinearLayout other=card(body);label(other,"OFFLINE SPEECH RECOGNITION",11,ACCENT);gap(other,8);label(other,"Vosk speech model",18,TEXT);gap(other,8);
         File model=VoskModelManager.installed(this); label(other,String.format(Locale.ROOT,"Available storage: %.1f GB",getFilesDir().getUsableSpace()/1073741824.0),13,MUTED); gap(other,6); label(other,model.exists()?String.format(Locale.ROOT,"Installed · %.1f MB",VoskModelManager.size(model)/1048576.0):"No model installed.",14,MUTED); gap(other,6); label(other,"Download an authorized Vosk model ZIP for the video's spoken language, then import it. For example, small US English is about 40 MB compressed. Recognition runs entirely on this device.",13,MUTED);
+        modelImportStatus=text(speechBusy?"A speech operation is running.":"",12,MUTED);gap(other,8);other.addView(modelImportStatus);
         addButton(other,"Open official Vosk model catalog",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://alphacephei.com/vosk/models")));}catch(Exception e){toast("No browser available.");}});
         gap(other,8);EditText checksum=input("Optional trusted SHA-256 checksum");checksum.setText(prefs.getString("vosk_sha256",""));other.addView(checksum,new LinearLayout.LayoutParams(-1,dp(48)));label(other,"If supplied, the full ZIP hash is checked before installation. Vosk also validates the extracted model.",12,MUTED);
         addButton(other,"Import downloaded Vosk model ZIP",true,()->{if(speechBusy){toast("A speech operation is running.");return;}String digest=checksum.getText().toString().trim();if(!digest.isEmpty()&&!digest.matches("(?i)[a-f0-9]{64}")){toast("Enter a 64-character SHA-256 or leave it blank.");return;}prefs.edit().putString("vosk_sha256",digest).apply();Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_VOSK);});

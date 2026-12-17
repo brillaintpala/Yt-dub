@@ -32,7 +32,7 @@ final class VoskModelManager {
                         File out=new File(temp,entry.getName()); if(!out.getCanonicalPath().startsWith(base))throw new IOException("Unsafe archive path");
                         if(entry.isDirectory()){if(!out.isDirectory()&&!out.mkdirs())throw new IOException("Cannot create model directory");continue;}
                         File parent=out.getParentFile(); if(!parent.isDirectory()&&!parent.mkdirs())throw new IOException("Cannot create model directory");
-                        try(OutputStream dest=new BufferedOutputStream(new FileOutputStream(out))) {byte[] b=new byte[32768];int n;while((n=zip.read(b))!=-1){total+=n;if(total>LIMIT)throw new IOException("Model exceeds 2 GB limit");dest.write(b,0,n);}}
+                        try(OutputStream dest=new BufferedOutputStream(new FileOutputStream(out))) {byte[] b=new byte[32768];int n;long last=0;while((n=zip.read(b))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Import interrupted");total+=n;if(total>LIMIT)throw new IOException("Model exceeds 2 GB limit");dest.write(b,0,n);long now=android.os.SystemClock.elapsedRealtime();if(now-last>=500){last=now;progress.update(String.format(java.util.Locale.ROOT,"Importing speech model: %.1f MB extracted",total/1048576.0));}}}
                         progress.update(String.format(java.util.Locale.ROOT,"Importing speech model: %.1f MB",total/1048576.0));
                     }
                 }
