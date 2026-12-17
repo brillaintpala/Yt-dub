@@ -17,3 +17,4 @@ android {
 }
 
 dependencies { testImplementation 'junit:junit:4.13.2' }
+dependencies { implementation 'com.google.mlkit:translate:17.0.3' }

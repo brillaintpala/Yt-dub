@@ -127,6 +127,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         Switch captionToggle=new Switch(this); captionToggle.setText("Show imported captions"); captionToggle.setTextColor(TEXT); captionToggle.setChecked(prefs.getBoolean("captions",true)); captionToggle.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("captions",checked).apply()); c.addView(captionToggle);
         addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
         TextView captionStatus=text("",12,MUTED); c.addView(captionStatus);
+        addButton(c,"Translate captions on device",false,()->offlineCaptions(captionStatus));
         addButton(c,"Translate imported captions with NVIDIA",false,()->translateCaptions(captionStatus));
         addButton(c,"Restore original captions",false,()->{String sub=prefs.getString("original_subtitle:"+current,""); try{cues=SubtitleService.parse(sub);prefs.edit().putString("subtitle:"+current,sub).apply();toast("Original captions restored.");}catch(Exception e){toast("Import captions first.");}});
         addButton(c,"Choose another video",false,this::pick);
@@ -134,7 +135,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         EditText original=input("Original transcript"); original.setSingleLine(false); original.setMinLines(3); notes.addView(original,new LinearLayout.LayoutParams(-1,-2)); gap(notes,10); EditText translated=input("Translated transcript"); translated.setSingleLine(false); translated.setMinLines(3); notes.addView(translated,new LinearLayout.LayoutParams(-1,-2)); String key=current.toString(); original.setText(prefs.getString("original:"+key,"")); translated.setText(prefs.getString("translated:"+key,""));
         addButton(notes,"Save notes",false,()->{ prefs.edit().putString("original:"+key,original.getText().toString()).putString("translated:"+key,translated.getText().toString()).apply(); toast("Notes saved on this device."); });
         TextView aiStatus=text("",12,MUTED); gap(notes,10); notes.addView(aiStatus);
-        addButton(notes,"Translate with NVIDIA",true,()->translate(original,translated,aiStatus,key));
+        addButton(notes,"Translate notes on device",true,()->offlineNotes(original,translated,aiStatus));
+        addButton(notes,"Translate with NVIDIA",false,()->translate(original,translated,aiStatus,key));
         addButton(notes,"Generate timed offline dub from captions",true,()->generateTimedDub(key,aiStatus));
         addButton(notes,"Generate untimed speech from notes",false,()->generateDub(translated.getText().toString(),key,aiStatus));
         addButton(notes,"Delete generated speech track",false,()->{ releaseDub(); File f=dubFile(key); if(!f.exists() || f.delete()) { deleteTimedDub(key); prefs.edit().putBoolean("dub:"+key,false).apply(); toast("Generated track removed."); } else toast("Could not remove generated track."); });
@@ -153,7 +155,44 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
         try(Cursor cursor=dm.query(new DownloadManager.Query().setFilterById(downloadId))) { if(cursor==null||!cursor.moveToFirst()) { label(status,"Download not found in Android Download Manager.",14,MUTED); return; } int state=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)); long done=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)); long total=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)); String stateText=state==DownloadManager.STATUS_SUCCESSFUL?"Completed":state==DownloadManager.STATUS_FAILED?"Failed":state==DownloadManager.STATUS_PAUSED?"Paused by Android":state==DownloadManager.STATUS_RUNNING?"Downloading":"Pending"; label(status,stateText,18,TEXT); gap(status,5); label(status,String.format(Locale.ROOT,"%.1f MB%s",done/1048576.0,total>0?String.format(Locale.ROOT," / %.1f MB",total/1048576.0):" / size unknown"),13,MUTED); if(state==DownloadManager.STATUS_FAILED) label(status,"System reason code: "+cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),12,MUTED); if(state==DownloadManager.STATUS_SUCCESSFUL) addButton(status,"Open downloaded video",true,()->{ Uri uri=dm.getUriForDownloadedFile(downloadId); if(uri==null) toast("The downloaded file is unavailable."); else open(uri,"Downloaded video"); }); if(state!=DownloadManager.STATUS_SUCCESSFUL) addButton(status,"Cancel transfer",false,()->{ dm.remove(downloadId); downloadId=-1; prefs.edit().remove("download_id").apply(); show("Downloads"); }); addButton(status,"Refresh status",false,()->show("Downloads")); } catch(Exception e) { label(status,"Unable to read download status.",14,MUTED); }
     }
-    private void models() { title("On-device AI","Offline models","Private processing, on your terms."); LinearLayout c=card(body); label(c,"NOT AVAILABLE YET",11,ACCENT); gap(c,10); label(c,"Offline dubbing is in development",19,TEXT); gap(c,8); label(c,"Whisper, translation models and Piper are not bundled or configured in this preview. No model downloads or inference are simulated. Local video playback remains available offline.",14,MUTED); }
+    private OfflineTranslationService offlineTranslator() {return new OfflineTranslationService(prefs.getString("source_language","en"),prefs.getString("language","en"));}
+    private void models() {
+        title("On-device AI","Offline models","Download language models over Wi-Fi, then translate locally.");
+        LinearLayout c=card(body); label(c,"ON-DEVICE TRANSLATION",11,ACCENT); gap(c,8);
+        label(c,"Google ML Kit language models",18,TEXT); gap(c,8);
+        label(c,"Set source and target language tags in Settings. Model download requires Wi-Fi and contacts Google. Translation uses installed models on this device.",13,MUTED); gap(c,10);
+        TextView status=text("Source: "+prefs.getString("source_language","en")+" · Target: "+prefs.getString("language","en"),13,MUTED);c.addView(status);
+        addButton(c,"Download models for selected languages",true,()->{
+            final OfflineTranslationService service; try{service=offlineTranslator();}catch(Exception e){toast(e.getMessage());return;}
+            status.setText("Downloading required models over Wi-Fi…");
+            service.downloadModels().addOnSuccessListener(v->{service.close();status.setText("Language models are installed. Translation can run offline.");}).addOnFailureListener(e->{service.close();status.setText("Model download failed: "+e.getMessage());});
+        });
+        addButton(c,"List or remove installed translation models",false,()->{
+            status.setText("Checking installed models…"); OfflineTranslationService.installed().addOnSuccessListener(models->{
+                if(models.isEmpty()){status.setText("No translation models installed.");return;}
+                java.util.List<com.google.mlkit.nl.translate.TranslateRemoteModel> list=new java.util.ArrayList<>(models);
+                String[] names=new String[list.size()];for(int i=0;i<list.size();i++)names[i]=list.get(i).getLanguage();
+                status.setText("Select a model to remove it from this device.");
+                new AlertDialog.Builder(this).setTitle("Remove installed model").setItems(names,(d,n)->new AlertDialog.Builder(this).setMessage("Remove "+names[n]+" model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d2,w)->OfflineTranslationService.remove(list.get(n)).addOnSuccessListener(v->status.setText("Removed "+names[n])).addOnFailureListener(e->status.setText("Could not remove model: "+e.getMessage()))).show()).setNegativeButton("Cancel",null).show();
+            }).addOnFailureListener(e->status.setText("Could not list models: "+e.getMessage()));
+        });
+        gap(body,16);LinearLayout other=card(body);label(other,"SPEECH RECOGNITION",11,ACCENT);gap(other,8);label(other,"Offline video transcription is not yet available. Import timed SRT or VTT captions to create a timed dub.",14,MUTED);
+    }
+    private void offlineNotes(EditText original,EditText translated,TextView status) {
+        String content=original.getText().toString().trim(); if(content.isEmpty()){toast("Enter original text first.");return;}
+        final OfflineTranslationService service;try{service=offlineTranslator();}catch(Exception e){toast(e.getMessage());return;}
+        status.setText("Translating on device…");service.translate(content).addOnSuccessListener(text->{service.close();translated.setText(text);status.setText("Translated locally. Save notes to keep edits.");}).addOnFailureListener(e->{service.close();status.setText("Offline translation failed. Download both language models in Offline Models first: "+e.getMessage());});
+    }
+    private void offlineCaptions(TextView status) {
+        if(current==null||cues.isEmpty()){toast("Import SRT or VTT captions first.");return;}
+        final OfflineTranslationService service;try{service=offlineTranslator();}catch(Exception e){toast(e.getMessage());return;}
+        String key=current.toString(); java.util.List<SubtitleService.Cue> source=new java.util.ArrayList<>(cues), output=new java.util.ArrayList<>();
+        class Job {int index=0; void next(){
+            if(index==source.size()){service.close();String sub=SubtitleService.format(output);prefs.edit().putString("subtitle:"+key,sub).apply();if(current!=null&&key.equals(current.toString()))cues=output;status.setText("Offline caption translation complete. Review it before dubbing.");return;}
+            SubtitleService.Cue cue=source.get(index);status.setText("Translating locally "+(index+1)+" / "+source.size());
+            service.translate(cue.text).addOnSuccessListener(text->{output.add(new SubtitleService.Cue(cue.start,cue.end,text));index++;next();}).addOnFailureListener(e->{service.close();status.setText("Offline translation failed. Download language models first: "+e.getMessage());});
+        }} new Job().next();
+    }
     private static String hash(String value) {
         try { byte[] bytes=MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8")); StringBuilder b=new StringBuilder(); for(byte x:bytes)b.append(String.format(Locale.ROOT,"%02x",x & 255)); return b.toString(); } catch(Exception e){throw new IllegalStateException(e);}
     }
@@ -253,7 +292,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         addButton(ai,"Save API key",true,()->{String value=apiKey.getText().toString().trim(); if(value.isEmpty()){toast("Enter an API key.");return;} try {secure.save(value);apiKey.setText("");toast("Key stored securely on this device.");}catch(Exception e){toast("Unable to store key securely on this device.");}});
         addButton(ai,"Discover and select NVIDIA model",false,()->discoverModels(modelStatus));
         addButton(ai,"Remove API key",false,()->{secure.clear();toast("API key removed.");});
-        gap(body,16); LinearLayout voice=card(body); label(voice,"TEXT-TO-SPEECH",11,ACCENT); gap(voice,8); label(voice,"Language tag",15,TEXT); gap(voice,7); label(voice,"For example en, hi, ml or es. Voice data must be installed in Android settings.",13,MUTED); gap(voice,9); EditText lang=input("en"); lang.setText(prefs.getString("language","en")); voice.addView(lang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(voice,"Save language",false,()->{ String value=lang.getText().toString().trim(); if(value.isEmpty()||Locale.forLanguageTag(value).getLanguage().isEmpty()) { toast("Enter a valid language tag."); return; } prefs.edit().putString("language",value).apply(); toast("Language saved."); }); addButton(voice,"Android voice settings",false,()->{ try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch(Exception e) { toast("Open text-to-speech settings on your device."); } });
+        gap(body,16); LinearLayout sourceCard=card(body); label(sourceCard,"SOURCE LANGUAGE",11,ACCENT); gap(sourceCard,8); label(sourceCard,"Language tag for on-device translation, such as en, hi or es.",13,MUTED); gap(sourceCard,8); EditText sourceLang=input("en"); sourceLang.setText(prefs.getString("source_language","en")); sourceCard.addView(sourceLang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(sourceCard,"Save source language",false,()->{String v=sourceLang.getText().toString().trim();if(v.isEmpty()||Locale.forLanguageTag(v).getLanguage().isEmpty()){toast("Enter a valid language tag.");return;}prefs.edit().putString("source_language",v).apply();toast("Source language saved.");});
+        gap(body,16); LinearLayout voice=card(body); label(voice,"TARGET LANGUAGE AND TEXT-TO-SPEECH",11,ACCENT); gap(voice,8); label(voice,"Language tag",15,TEXT); gap(voice,7); label(voice,"For example en, hi, ml or es. Voice data must be installed in Android settings.",13,MUTED); gap(voice,9); EditText lang=input("en"); lang.setText(prefs.getString("language","en")); voice.addView(lang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(voice,"Save language",false,()->{ String value=lang.getText().toString().trim(); if(value.isEmpty()||Locale.forLanguageTag(value).getLanguage().isEmpty()) { toast("Enter a valid language tag."); return; } prefs.edit().putString("language",value).apply(); toast("Language saved."); }); addButton(voice,"Android voice settings",false,()->{ try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch(Exception e) { toast("Open text-to-speech settings on your device."); } });
     }
     @Override protected void onPause() { savePosition(); if(video!=null && video.isPlaying()) video.pause(); if(dub!=null && dub.isPlaying()) dub.pause(); if(timedDub!=null) timedDub.release(); super.onPause(); }
     @Override protected void onDestroy() { if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
