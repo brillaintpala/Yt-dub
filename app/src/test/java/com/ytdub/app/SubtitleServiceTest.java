@@ -23,4 +23,5 @@ public class SubtitleServiceTest {
     @Test(expected=IllegalArgumentException.class) public void rejectsOverlappingDub() {
         SubtitleService.validateDub(SubtitleService.parse("1\n00:00:01,000 --> 00:00:03,000\nA\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n"),100);
     }
+    @Test public void exportsWebVtt() {java.util.List<SubtitleService.Cue> cues=SubtitleService.parse("1\n00:00:01,000 --> 00:00:02,000\nHello\n");String vtt=SubtitleService.formatVtt(cues);assertTrue(vtt.startsWith("WEBVTT\n"));assertEquals("Hello",SubtitleService.parse(vtt).get(0).text);}
 }

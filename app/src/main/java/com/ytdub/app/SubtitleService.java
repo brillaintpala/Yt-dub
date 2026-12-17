@@ -39,6 +39,9 @@ final class SubtitleService {
         for(Cue cue:cues) out.append(i++).append("\n").append(formatTime(cue.start)).append(" --> ").append(formatTime(cue.end)).append("\n").append(cue.text).append("\n\n");
         return out.toString();
     }
+    static String formatVtt(List<Cue> cues) {
+        StringBuilder out=new StringBuilder("WEBVTT\n\n");for(Cue cue:cues)out.append(formatTime(cue.start).replace(',','.')).append(" --> ").append(formatTime(cue.end).replace(',','.')).append("\n").append(cue.text).append("\n\n");return out.toString();
+    }
     private static String formatTime(long t) {
         return String.format(java.util.Locale.ROOT,"%02d:%02d:%02d,%03d", t/3600000, (t/60000)%60,(t/1000)%60,t%1000);
     }

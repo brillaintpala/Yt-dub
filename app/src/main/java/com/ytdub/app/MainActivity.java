@@ -26,7 +26,7 @@ import java.util.Locale;
 
 /** Native, dependency-free preview. Media is read through Android content providers. */
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
-    private static final int PICK_VIDEO = 10, PICK_SUBTITLE = 11, PICK_VOSK = 12, EXPORT_SUBTITLE = 13, PICK_BACKGROUND = 14, EXPORT_DUB = 15;
+    private static final int PICK_VIDEO = 10, PICK_SUBTITLE = 11, PICK_VOSK = 12, EXPORT_SUBTITLE = 13, PICK_BACKGROUND = 14, EXPORT_DUB = 15, EXPORT_VTT = 16;
     private static final int BG=0xff0c1016, PANEL=0xff171e27, LINE=0xff27313d, TEXT=0xffedf3f5, MUTED=0xff93a3ae, ACCENT=0xffb8f36b;
     private android.content.SharedPreferences prefs;
     private LinearLayout root, body, nav;
@@ -128,8 +128,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             if(speechBusy){toast("Another speech operation is running.");return;} speechBusy=true; Uri selected=data.getData(); toast("Importing and validating speech model. Keep the app open.");
             processing.execute(()->{try {VoskModelManager.install(getApplicationContext(),selected,prefs.getString("vosk_sha256",""),message->{});runOnUiThread(()->{speechBusy=false;toast("Speech model installed.");if("Offline Models".equals(page))show(page);});}catch(Exception e){runOnUiThread(()->{speechBusy=false;toast("Model import failed: "+e.getMessage());});}});return;
         }
-        if(request==EXPORT_SUBTITLE && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
-            try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new java.io.IOException("Cannot open export file");out.write(SubtitleService.format(cues).getBytes(java.nio.charset.StandardCharsets.UTF_8));toast("Captions exported as SRT.");}catch(Exception e){toast("Export failed: "+e.getMessage());}return;
+        if((request==EXPORT_SUBTITLE||request==EXPORT_VTT) && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new java.io.IOException("Cannot open export file");out.write((request==EXPORT_VTT?SubtitleService.formatVtt(cues):SubtitleService.format(cues)).getBytes(java.nio.charset.StandardCharsets.UTF_8));toast("Captions exported.");}catch(Exception e){toast("Export failed: "+e.getMessage());}return;
         }
         if(request==PICK_SUBTITLE && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
             try(java.io.InputStream in=getContentResolver().openInputStream(data.getData()); java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
@@ -186,6 +186,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             new AlertDialog.Builder(this).setTitle("Edit captions (SRT)").setView(editor).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{try{String text=editor.getText().toString();java.util.List<SubtitleService.Cue> updated=SubtitleService.parse(text);prefs.edit().putString("subtitle:"+current,text).apply();cues=updated;toast("Captions saved.");}catch(Exception e){toast("Invalid captions: "+e.getMessage());}}).show();
         });
         addButton(c,"Export captions as SRT",false,()->{if(cues.isEmpty()){toast("No captions to export.");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/x-subrip");i.putExtra(Intent.EXTRA_TITLE,"captions.srt");startActivityForResult(i,EXPORT_SUBTITLE);});
+        addButton(c,"Export captions as VTT",false,()->{if(cues.isEmpty()){toast("No captions to export.");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("text/vtt");i.putExtra(Intent.EXTRA_TITLE,"captions.vtt");startActivityForResult(i,EXPORT_VTT);});
         addButton(c,"Translate captions on device",false,()->offlineCaptions(captionStatus));
         addButton(c,"Translate imported captions with NVIDIA",false,()->translateCaptions(captionStatus));
         addButton(c,"Restore original captions",false,()->{String sub=prefs.getString("original_subtitle:"+current,""); try{cues=SubtitleService.parse(sub);prefs.edit().putString("subtitle:"+current,sub).apply();toast("Original captions restored.");}catch(Exception e){toast("Import captions first.");}});
