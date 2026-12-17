@@ -64,3 +64,5 @@ For background preservation, the player can link and play a separately prepared 
 **Start automatic dub** offers three explicitly selected modes: offline (Vosk + ML Kit + Android voice), hybrid (Vosk + NVIDIA text translation + Android voice), or online (NVIDIA transcription, translation and speech). The app asks before transmitting audio or text. Enabled pipeline stages are controlled independently in Settings. Online transcription uses coarse twelve-second boundaries and all results require review.
 
 When importing a Vosk ZIP, you may enter a trusted SHA-256 digest obtained independently from the model distributor. The archive is checked before extraction; without a digest, only structural and Vosk model-load validation is performed.
+
+The library displays available duration and video thumbnails, language preferences, generated-track status and whether a file is app-private or provider-managed. **Manage generated files** removes captions, notes, a generated dub or a background reference independently without deleting the source video. Provider-managed files may require their own offline availability settings.

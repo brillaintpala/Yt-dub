@@ -41,6 +41,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private long transferPreviousBytes,transferPreviousTime;
     private boolean prepared;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final ExecutorService libraryLoader = Executors.newFixedThreadPool(2);
     private final ExecutorService processing = Executors.newSingleThreadExecutor();
     private boolean speechBusy;
     private MediaPlayer videoPlayer;
@@ -212,7 +213,28 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
     private void seek(int delta) { if(video!=null&&prepared) video.seekTo(Math.max(0,Math.min(video.getDuration(),video.getCurrentPosition()+delta))); }
     private void savePosition() { if(video!=null&&current!=null&&prepared) { try { prefs.edit().putInt("pos:"+current,video.getCurrentPosition()).apply(); } catch(Exception ignored) {} } }
-    private void library() { title("Collection","Media library","Your recently opened files, all in one place."); JSONArray a=entries(); if(a.length()==0) { LinearLayout c=card(body); label(c,"Your library is empty",18,TEXT); label(c,"Open a video to add it here.",14,MUTED); addButton(c,"Open video",true,this::pick); return; } for(int i=0;i<a.length();i++) { JSONObject o=a.optJSONObject(i); if(o==null)continue; String u=o.optString("uri"), name=o.optString("name","Video"); LinearLayout c=card(body); label(c,"▣  " + name,16,TEXT); gap(c,5); label(c,"Stored by your file provider · access may change",12,MUTED); addButton(c,"Open",true,()->open(Uri.parse(u),name)); addButton(c,"Remove from library",false,()->{ JSONArray old=entries(), next=new JSONArray(); for(int j=0;j<old.length();j++) { JSONObject item=old.optJSONObject(j); if(item!=null&&!u.equals(item.optString("uri"))) next.put(item); } prefs.edit().putString("library",next.toString()).apply(); if(current!=null&&u.equals(current.toString())) {current=null; prefs.edit().remove("current").apply();} show("Library"); }); gap(body,12); } }
+    private void library() {
+        title("Collection","Media library","Your videos, captions and generated tracks."); JSONArray entries=entries();
+        if(entries.length()==0){LinearLayout c=card(body);label(c,"Your library is empty",18,TEXT);label(c,"Open a video to add it here.",14,MUTED);addButton(c,"Open video",true,this::pick);return;}
+        for(int i=0;i<entries.length();i++) {
+            JSONObject item=entries.optJSONObject(i);if(item==null)continue;String u=item.optString("uri"),name=item.optString("name","Video");Uri uri=Uri.parse(u);
+            LinearLayout c=card(body);ImageView thumb=new ImageView(this);thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);thumb.setBackgroundColor(BG);c.addView(thumb,new LinearLayout.LayoutParams(-1,dp(140)));gap(c,10);label(c,name,17,TEXT);gap(c,5);TextView metadata=text("Loading video details…",12,MUTED);c.addView(metadata);
+            String source=prefs.getString("source_language","en"),target=prefs.getString("language","en");boolean local=(getPackageName()+".files").equals(uri.getAuthority());boolean timed=!prefs.getString("timed_dir:"+u,"").isEmpty(),speech=timed||dubFile(u).isFile();boolean subtitles=!prefs.getString("subtitle:"+u,"").isEmpty();
+            label(c,"Source preference: "+source+" · Target: "+target+"\n"+(local?"App-private download · available offline":"Provider-managed file · offline access depends on provider")+"\n"+(speech?"Dub available":"No generated dub")+" · "+(subtitles?"Captions saved":"No captions"),12,MUTED);
+            libraryLoader.execute(()->{android.media.MediaMetadataRetriever retriever=new android.media.MediaMetadataRetriever();try{retriever.setDataSource(getApplicationContext(),uri);String duration=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);long ms=duration==null?0:Long.parseLong(duration);android.graphics.Bitmap frame=android.os.Build.VERSION.SDK_INT>=27?retriever.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,480,270):null;runOnUiThread(()->{metadata.setText(ms>0?String.format(Locale.ROOT,"Duration %d:%02d",ms/60000,(ms/1000)%60):"Duration unavailable");if(frame!=null)thumb.setImageBitmap(frame);});}catch(Exception e){runOnUiThread(()->metadata.setText("File details unavailable; access may have changed."));}finally{try{retriever.release();}catch(Exception ignored){}}});
+            addButton(c,"Open",true,()->open(uri,name));
+            addButton(c,"Manage generated files",false,()->manageGenerated(u));
+            addButton(c,"Remove from library",false,()->{JSONArray old=entries(),next=new JSONArray();for(int j=0;j<old.length();j++){JSONObject entry=old.optJSONObject(j);if(entry!=null&&!u.equals(entry.optString("uri")))next.put(entry);}prefs.edit().putString("library",next.toString()).apply();if(current!=null&&u.equals(current.toString())){current=null;prefs.edit().remove("current").apply();}show("Library");});gap(body,12);
+        }
+    }
+    private void manageGenerated(String key){
+        String[] choices={"Delete dubbed audio", "Delete current / translated captions", "Delete original captions", "Delete transcript notes", "Remove background audio reference"};
+        new AlertDialog.Builder(this).setTitle("Manage generated files").setItems(choices,(dialog,n)->new AlertDialog.Builder(this).setMessage(choices[n]+"? The original video will not be deleted.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
+            if(n==0){if(current!=null&&key.equals(current.toString()))releaseDub();deleteTimedDub(key);File f=dubFile(key);if(f.exists()&&!f.delete()){toast("Could not delete dubbed audio.");return;}prefs.edit().putBoolean("dub:"+key,false).apply();}
+            else if(n==1)prefs.edit().remove("subtitle:"+key).apply();else if(n==2)prefs.edit().remove("original_subtitle:"+key).apply();else if(n==3)prefs.edit().remove("original:"+key).remove("translated:"+key).apply();else{if(current!=null&&key.equals(current.toString()))releaseBackground();prefs.edit().remove("background:"+key).remove("background_enabled:"+key).apply();}
+            toast("Removed. Original video is unchanged.");show("Library");
+        }).show()).setNegativeButton("Close",null).show();
+    }
     private void downloads() {
         title("Transfers","Downloads","Download authorized direct HTTPS videos for offline use.");
         android.content.SharedPreferences transfer=getSharedPreferences(DownloadWorker.PREF,MODE_PRIVATE);
@@ -485,5 +507,5 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         gap(body,16); LinearLayout voice=card(body); label(voice,"TARGET LANGUAGE AND TEXT-TO-SPEECH",11,ACCENT); gap(voice,8); label(voice,"Language tag",15,TEXT); gap(voice,7); label(voice,"For example en, hi, ml or es. Voice data must be installed in Android settings.",13,MUTED); gap(voice,9); EditText lang=input("en"); lang.setText(prefs.getString("language","en")); voice.addView(lang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(voice,"Save language",false,()->{ String value=lang.getText().toString().trim(); if(value.isEmpty()||Locale.forLanguageTag(value).getLanguage().isEmpty()) { toast("Enter a valid language tag."); return; } prefs.edit().putString("language",value).apply(); toast("Language saved."); }); addButton(voice,"Android voice settings",false,()->{ try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch(Exception e) { toast("Open text-to-speech settings on your device."); } });
     }
     @Override protected void onPause() { savePosition(); if(!pipStarting && !isInPictureInPictureMode()){if(video!=null && video.isPlaying()) video.pause(); if(dub!=null && dub.isPlaying()) dub.pause(); if(background!=null && background.isPlaying()) background.pause(); if(timedDub!=null) timedDub.release();} super.onPause(); }
-    @Override protected void onDestroy() { if(mediaServer!=null)mediaServer.close(); releaseBackground(); if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); processing.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onDestroy() { if(mediaServer!=null)mediaServer.close(); releaseBackground(); if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); libraryLoader.shutdownNow(); processing.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 }
