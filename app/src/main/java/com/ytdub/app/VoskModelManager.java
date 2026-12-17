@@ -1,0 +1,44 @@
+package com.ytdub.app;
+
+import android.content.Context;
+import android.net.Uri;
+import java.io.*;
+import java.util.zip.*;
+
+/** Imports a user-selected model archive without allowing archive paths to escape storage. */
+final class VoskModelManager {
+    interface Progress { void update(String message); }
+    private static final long LIMIT=2L*1024*1024*1024;
+    static File installed(Context c){return new File(c.getFilesDir(),"vosk-model");}
+    static void delete(File root) {if(root.isDirectory()){File[] files=root.listFiles(); if(files!=null)for(File f:files)delete(f);} root.delete();}
+    static long size(File root) {if(root.isFile())return root.length();long sum=0; File[] files=root.listFiles();if(files!=null)for(File f:files)sum+=size(f);return sum;}
+    static void install(Context c, Uri uri, Progress progress) throws Exception {
+        File temp=new File(c.getFilesDir(),"vosk-import-"+System.nanoTime()); if(!temp.mkdir())throw new IOException("Cannot create model directory");
+        try {
+            String base=temp.getCanonicalPath()+File.separator; long total=0;int entries=0;
+            try(InputStream raw=c.getContentResolver().openInputStream(uri)) {
+                if(raw==null)throw new IOException("Cannot open model archive");
+                try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(raw))) {
+                    ZipEntry entry;
+                    while((entry=zip.getNextEntry())!=null) {
+                        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Import interrupted");
+                        if(++entries>10000)throw new IOException("Too many archive entries");
+                        File out=new File(temp,entry.getName()); if(!out.getCanonicalPath().startsWith(base))throw new IOException("Unsafe archive path");
+                        if(entry.isDirectory()){if(!out.isDirectory()&&!out.mkdirs())throw new IOException("Cannot create model directory");continue;}
+                        File parent=out.getParentFile(); if(!parent.isDirectory()&&!parent.mkdirs())throw new IOException("Cannot create model directory");
+                        try(OutputStream dest=new BufferedOutputStream(new FileOutputStream(out))) {byte[] b=new byte[32768];int n;while((n=zip.read(b))!=-1){total+=n;if(total>LIMIT)throw new IOException("Model exceeds 2 GB limit");dest.write(b,0,n);}}
+                        progress.update(String.format(java.util.Locale.ROOT,"Importing speech model: %.1f MB",total/1048576.0));
+                    }
+                }
+            }
+            File root=find(temp,0); if(root==null)throw new IOException("Not a supported Vosk model archive (missing am/final.mdl or conf/model.conf)");
+            // Validate with Vosk itself before replacing the previous model.
+            try(org.vosk.Model ignored=new org.vosk.Model(root.getAbsolutePath())) {}
+            File target=installed(c), backup=new File(c.getFilesDir(),"vosk-previous"); delete(backup);
+            if(target.exists()&&!target.renameTo(backup))throw new IOException("Cannot replace existing model");
+            if(!root.renameTo(target)){if(backup.exists())backup.renameTo(target);throw new IOException("Cannot save imported model");}
+            delete(backup);
+        } finally {delete(temp);}
+    }
+    private static File find(File root,int depth){if(new File(root,"am/final.mdl").isFile()&&new File(root,"conf/model.conf").isFile())return root;if(depth>=3)return null;File[] children=root.listFiles();if(children!=null)for(File child:children)if(child.isDirectory()){File found=find(child,depth+1);if(found!=null)return found;}return null;}
+}

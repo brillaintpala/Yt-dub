@@ -26,7 +26,7 @@ import java.util.Locale;
 
 /** Native, dependency-free preview. Media is read through Android content providers. */
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
-    private static final int PICK_VIDEO = 10, PICK_SUBTITLE = 11;
+    private static final int PICK_VIDEO = 10, PICK_SUBTITLE = 11, PICK_VOSK = 12, EXPORT_SUBTITLE = 13;
     private static final int BG=0xff0c1016, PANEL=0xff171e27, LINE=0xff27313d, TEXT=0xffedf3f5, MUTED=0xff93a3ae, ACCENT=0xffb8f36b;
     private android.content.SharedPreferences prefs;
     private LinearLayout root, body, nav;
@@ -39,6 +39,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private long downloadId = -1;
     private boolean prepared;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final ExecutorService processing = Executors.newSingleThreadExecutor();
+    private boolean speechBusy;
     private MediaPlayer dub;
     private TimedDubPlayer timedDub;
     private SecureKeyStore secure;
@@ -97,6 +99,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
     private void pick() { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("video/*"); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION); startActivityForResult(i,PICK_VIDEO); }
     @Override protected void onActivityResult(int request,int result,Intent data) { super.onActivityResult(request,result,data);
+        if(request==PICK_VOSK && result==RESULT_OK && data!=null && data.getData()!=null){
+            if(speechBusy){toast("Another speech operation is running.");return;} speechBusy=true; Uri selected=data.getData(); toast("Importing and validating speech model. Keep the app open.");
+            processing.execute(()->{try {VoskModelManager.install(getApplicationContext(),selected,message->{});runOnUiThread(()->{speechBusy=false;toast("Speech model installed.");if("Offline Models".equals(page))show(page);});}catch(Exception e){runOnUiThread(()->{speechBusy=false;toast("Model import failed: "+e.getMessage());});}});return;
+        }
+        if(request==EXPORT_SUBTITLE && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new java.io.IOException("Cannot open export file");out.write(SubtitleService.format(cues).getBytes(java.nio.charset.StandardCharsets.UTF_8));toast("Captions exported as SRT.");}catch(Exception e){toast("Export failed: "+e.getMessage());}return;
+        }
         if(request==PICK_SUBTITLE && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
             try(java.io.InputStream in=getContentResolver().openInputStream(data.getData()); java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
                 if(in==null) throw new java.io.IOException("Cannot open file"); byte[] buf=new byte[8192]; int n,total=0; while((n=in.read(buf))!=-1){total+=n;if(total>1024*1024)throw new java.io.IOException("Subtitle is larger than 1 MB");out.write(buf,0,n);} String content=out.toString("UTF-8"); cues=SubtitleService.parse(content); prefs.edit().putString("subtitle:"+current,content).putString("original_subtitle:"+current,content).apply(); toast("Subtitles imported: "+cues.size()+" cues.");
@@ -125,8 +134,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         LinearLayout row=new LinearLayout(this); c.addView(row); Button back=button("−10 sec",false,()->seek(-10000)); Button forward=button("+10 sec",false,()->seek(10000)); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,dp(44),1); rp.setMargins(0,dp(8),dp(5),0); row.addView(back,rp); LinearLayout.LayoutParams rp2=new LinearLayout.LayoutParams(0,dp(44),1); rp2.setMargins(dp(5),dp(8),0,0); row.addView(forward,rp2);
         gap(c,12); label(c,"Use the player controls to seek. Playback position is saved on leaving.",12,MUTED);
         Switch captionToggle=new Switch(this); captionToggle.setText("Show imported captions"); captionToggle.setTextColor(TEXT); captionToggle.setChecked(prefs.getBoolean("captions",true)); captionToggle.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("captions",checked).apply()); c.addView(captionToggle);
-        addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
         TextView captionStatus=text("",12,MUTED); c.addView(captionStatus);
+        addButton(c,"Transcribe video offline",true,()->transcribeVideo(captionStatus));
+        addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
+        addButton(c,"Export captions as SRT",false,()->{if(cues.isEmpty()){toast("No captions to export.");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/x-subrip");i.putExtra(Intent.EXTRA_TITLE,"captions.srt");startActivityForResult(i,EXPORT_SUBTITLE);});
         addButton(c,"Translate captions on device",false,()->offlineCaptions(captionStatus));
         addButton(c,"Translate imported captions with NVIDIA",false,()->translateCaptions(captionStatus));
         addButton(c,"Restore original captions",false,()->{String sub=prefs.getString("original_subtitle:"+current,""); try{cues=SubtitleService.parse(sub);prefs.edit().putString("subtitle:"+current,sub).apply();toast("Original captions restored.");}catch(Exception e){toast("Import captions first.");}});
@@ -176,7 +187,22 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 new AlertDialog.Builder(this).setTitle("Remove installed model").setItems(names,(d,n)->new AlertDialog.Builder(this).setMessage("Remove "+names[n]+" model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d2,w)->OfflineTranslationService.remove(list.get(n)).addOnSuccessListener(v->status.setText("Removed "+names[n])).addOnFailureListener(e->status.setText("Could not remove model: "+e.getMessage()))).show()).setNegativeButton("Cancel",null).show();
             }).addOnFailureListener(e->status.setText("Could not list models: "+e.getMessage()));
         });
-        gap(body,16);LinearLayout other=card(body);label(other,"SPEECH RECOGNITION",11,ACCENT);gap(other,8);label(other,"Offline video transcription is not yet available. Import timed SRT or VTT captions to create a timed dub.",14,MUTED);
+        gap(body,16);LinearLayout other=card(body);label(other,"OFFLINE SPEECH RECOGNITION",11,ACCENT);gap(other,8);label(other,"Vosk speech model",18,TEXT);gap(other,8);
+        File model=VoskModelManager.installed(this); label(other,model.exists()?String.format(Locale.ROOT,"Installed · %.1f MB",VoskModelManager.size(model)/1048576.0):"No model installed.",14,MUTED); gap(other,6); label(other,"Download an authorized Vosk model ZIP for the video's spoken language, then import it. For example, small US English is about 40 MB compressed. Recognition runs entirely on this device.",13,MUTED);
+        addButton(other,"Open official Vosk model catalog",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://alphacephei.com/vosk/models")));}catch(Exception e){toast("No browser available.");}});
+        addButton(other,"Import downloaded Vosk model ZIP",true,()->{if(speechBusy){toast("A speech operation is running.");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_VOSK);});
+        addButton(other,"Remove speech model",false,()->{if(speechBusy){toast("A speech operation is running.");return;}new AlertDialog.Builder(this).setMessage("Remove the installed speech model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{VoskModelManager.delete(model);show("Offline Models");}).show();});
+    }
+    private void transcribeVideo(TextView status) {
+        if(current==null){toast("Open a video first.");return;}if(speechBusy){toast("Another speech operation is running.");return;}
+        if(!VoskModelManager.installed(this).isDirectory()){toast("Import a Vosk speech model in Offline Models first.");return;}
+        final Uri input=current; final String key=input.toString(); speechBusy=true;status.setText("Loading offline speech model…");
+        processing.execute(()->{try {
+            final long[] last={0}; java.util.List<SubtitleService.Cue> result=VideoTranscriptionService.transcribe(getApplicationContext(),input,(position,duration)->{long now=android.os.SystemClock.elapsedRealtime();if(now-last[0]<500)return;last[0]=now;runOnUiThread(()->status.setText(String.format(Locale.ROOT,"Transcribing audio: %d:%02d%s",position/60000,(position/1000)%60,duration>0?String.format(Locale.ROOT," / %d:%02d",duration/60000,(duration/1000)%60):"")));});
+            String srt=SubtitleService.format(result);StringBuilder text=new StringBuilder();for(SubtitleService.Cue cue:result){if(text.length()>0)text.append(' ');text.append(cue.text);}
+            prefs.edit().putString("subtitle:"+key,srt).putString("original_subtitle:"+key,srt).putString("original:"+key,text.toString()).apply();
+            runOnUiThread(()->{speechBusy=false;if(current!=null&&key.equals(current.toString()))cues=result;status.setText("Transcription complete: "+result.size()+" timed cues. Review accuracy before translation.");});
+        }catch(Exception e){runOnUiThread(()->{speechBusy=false;status.setText("Offline transcription failed: "+e.getMessage());});}});
     }
     private void offlineNotes(EditText original,EditText translated,TextView status) {
         String content=original.getText().toString().trim(); if(content.isEmpty()){toast("Enter original text first.");return;}
@@ -296,5 +322,5 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         gap(body,16); LinearLayout voice=card(body); label(voice,"TARGET LANGUAGE AND TEXT-TO-SPEECH",11,ACCENT); gap(voice,8); label(voice,"Language tag",15,TEXT); gap(voice,7); label(voice,"For example en, hi, ml or es. Voice data must be installed in Android settings.",13,MUTED); gap(voice,9); EditText lang=input("en"); lang.setText(prefs.getString("language","en")); voice.addView(lang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(voice,"Save language",false,()->{ String value=lang.getText().toString().trim(); if(value.isEmpty()||Locale.forLanguageTag(value).getLanguage().isEmpty()) { toast("Enter a valid language tag."); return; } prefs.edit().putString("language",value).apply(); toast("Language saved."); }); addButton(voice,"Android voice settings",false,()->{ try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch(Exception e) { toast("Open text-to-speech settings on your device."); } });
     }
     @Override protected void onPause() { savePosition(); if(video!=null && video.isPlaying()) video.pause(); if(dub!=null && dub.isPlaying()) dub.pause(); if(timedDub!=null) timedDub.release(); super.onPause(); }
-    @Override protected void onDestroy() { if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onDestroy() { if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); processing.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 }
