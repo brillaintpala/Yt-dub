@@ -72,3 +72,5 @@ Use **Fullscreen** to move the active video and captions into a fullscreen playe
 The target-language settings let you choose an installed offline Android TTS voice and adjust its speech-generation rate. NVIDIA voices are selected separately through live voice discovery.
 
 **Export dubbed audio as WAV** writes a separate speech track to a location you choose. Timed cue files are stitched incrementally with silence and timing fit. Export supports consistent 16-bit mono/stereo PCM WAV cues; Android engines that produce another WAV encoding cannot be stitched and will show an error. The exported track does not include original or background audio.
+
+Settings includes an **offline-only** switch that blocks new NVIDIA AI jobs and discovery requests. It does not cancel requests already in progress or block explicit model downloads. Video transcription, translation and speech in the offline pipeline remain on-device.

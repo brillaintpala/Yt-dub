@@ -319,6 +319,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         addButton(other,"Import downloaded Vosk model ZIP",true,()->{if(speechBusy){toast("A speech operation is running.");return;}String digest=checksum.getText().toString().trim();if(!digest.isEmpty()&&!digest.matches("(?i)[a-f0-9]{64}")){toast("Enter a 64-character SHA-256 or leave it blank.");return;}prefs.edit().putString("vosk_sha256",digest).apply();Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_VOSK);});
         addButton(other,"Remove speech model",false,()->{if(speechBusy){toast("A speech operation is running.");return;}new AlertDialog.Builder(this).setMessage("Remove the installed speech model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{VoskModelManager.delete(model);show("Offline Models");}).show();});
     }
+    private boolean cloudAllowed(){if(prefs.getBoolean("offline_only",false)){toast("Cloud AI is blocked by Offline-only settings.");return false;}return true;}
     private void chooseAutomaticMode(TextView status){
         String[] modes={"Offline · on-device transcription, translation and voice", "Hybrid · offline transcription and voice, NVIDIA translation", "Online · NVIDIA transcription, translation and voice"};
         new AlertDialog.Builder(this).setTitle("Choose dubbing mode").setItems(modes,(dialog,which)->{
@@ -327,6 +328,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }).setNegativeButton("Cancel",null).show();
     }
     private void runCloudDub(boolean online,TextView status){
+        if(!cloudAllowed())return;
         if(current==null||speechBusy||generating){toast("Open a video and wait for ongoing speech processing.");return;}
         final boolean transcribe=prefs.getBoolean("auto_transcribe",true),translate=prefs.getBoolean("auto_translate",true),speak=prefs.getBoolean("auto_voice",true);
         if(!transcribe&&!translate&&!speak){toast("Enable at least one automatic stage in Settings.");return;}
@@ -367,6 +369,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }catch(Exception e){runOnUiThread(()->{speechBusy=false;status.setText("Offline pipeline stopped: "+e.getMessage()+". Check installed models and language settings.");});}finally{if(translator!=null)translator.close();}});
     }
     private void transcribeNvidia(TextView status) {
+        if(!cloudAllowed())return;
         if(current==null||speechBusy){toast("Open a video and wait for any speech operation to finish.");return;}
         final String api;try{api=secure.load();}catch(Exception e){toast("Cannot read NVIDIA key.");return;}if(api.isEmpty()){toast("Save your NVIDIA key in Settings first.");return;}
         final String language=prefs.getString("source_language","en");if(!language.contains("-")){toast("Set a full source language tag, for example en-US, in Settings.");return;}
@@ -419,6 +422,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         try { dub=new MediaPlayer(); dub.setDataSource(file.getAbsolutePath()); dub.prepare(); } catch(Exception e) { releaseDub(); toast("Cannot play generated speech track."); }
     }
     private void discoverModels(TextView status) {
+        if(!cloudAllowed())return;
         final String apiKey; try {apiKey=secure.load();} catch(Exception e){toast("Unable to read the stored key. Save it again.");return;}
         if(apiKey.isEmpty()){toast("Save an NVIDIA API key first.");return;} status.setText("Loading NVIDIA model catalog…");
         network.execute(()->{try {List<String> models=new NvidiaApiService(apiKey).models(); runOnUiThread(()->{
@@ -429,6 +433,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         });}catch(Exception e){runOnUiThread(()->status.setText("Model discovery failed: "+e.getMessage()));}});
     }
     private void translate(EditText original,EditText translated,TextView status,String key) {
+        if(!cloudAllowed())return;
         String source=original.getText().toString().trim(), lang=prefs.getString("language","en"), model=prefs.getString("nvidia_model","");
         if(source.isEmpty()){toast("Enter the original transcript first.");return;} if(source.length()>12000){toast("Translate up to 12,000 characters at a time.");return;}
         if(model.isEmpty()){toast("Discover and select an NVIDIA chat model in Settings first.");return;}
@@ -461,6 +466,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
     private static void removeDirectory(File dir) {File[] files=dir.listFiles(); if(files!=null)for(File f:files)if(f.isFile())f.delete(); dir.delete();}
     private void translateCaptions(TextView status) {
+        if(!cloudAllowed())return;
         if(current==null || cues.isEmpty()){toast("Import SRT or VTT captions first.");return;}
         final String apiKey; try{apiKey=secure.load();}catch(Exception e){toast("Unable to read stored key.");return;}
         String model=prefs.getString("nvidia_model",""),lang=prefs.getString("language","en"), key=current.toString();
@@ -480,10 +486,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         } catch(Exception e){runOnUiThread(()->status.setText("Translation stopped: "+e.getMessage()+". Original captions retained."));}});
     }
     private void discoverNvidiaVoices(TextView status) {
+        if(!cloudAllowed())return;
         final String key;try{key=secure.load();}catch(Exception e){toast("Could not read API key.");return;}if(key.isEmpty()){toast("Save your NVIDIA API key first.");return;}
         status.setText("Discovering Magpie voices…");network.execute(()->{try{java.util.List<String> voices=new NvidiaSpeechService(key).voices();runOnUiThread(()->{if(isFinishing()||isDestroyed())return;if(voices.isEmpty()){status.setText("No voices returned by NVIDIA.");return;}status.setText("Choose a voice matching your target language.");new AlertDialog.Builder(this).setTitle("NVIDIA speech voice").setItems(voices.toArray(new String[0]),(d,n)->{prefs.edit().putString("nvidia_voice",voices.get(n)).apply();status.setText("Speech voice: "+voices.get(n));}).setNegativeButton("Cancel",null).show();});}catch(Exception e){runOnUiThread(()->status.setText("Voice discovery failed: "+e.getMessage()));}});
     }
     private void generateNvidiaDub(String key,TextView status) {
+        if(!cloudAllowed())return;
         if(generating){toast("Speech generation is already running.");return;} final java.util.List<SubtitleService.Cue> source=new java.util.ArrayList<>(cues);
         try{SubtitleService.validateDub(source,1500);}catch(Exception e){toast(e.getMessage());return;}
         final String api;try{api=secure.load();}catch(Exception e){toast("Cannot read API key.");return;}String voice=prefs.getString("nvidia_voice",""),lang=prefs.getString("language","en");
@@ -522,6 +530,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         LinearLayout c=card(body); label(c,"PLAYBACK",11,ACCENT); gap(c,8); Switch audio=new Switch(this); audio.setText("Original audio"); audio.setTextColor(TEXT); audio.setChecked(prefs.getBoolean("audio",true)); audio.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("audio",checked).apply()); c.addView(audio); gap(c,14); label(c,"Playback speed",14,TEXT); Spinner speed=new Spinner(this); String[] speeds={"0.75×","1.0×","1.25×","1.5×","2.0×"}; float[] values={.75f,1f,1.25f,1.5f,2f}; ArrayAdapter<String> sa=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,speeds); speed.setAdapter(sa); int selected=1; for(int i=0;i<values.length;i++)if(values[i]==prefs.getFloat("speed",1f))selected=i; speed.setSelection(selected); speed.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){ public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){prefs.edit().putFloat("speed",values[pos]).apply();} public void onNothingSelected(android.widget.AdapterView<?> p){} }); c.addView(speed); gap(c,8); label(c,"Changes apply the next time a video is opened.",12,MUTED);
         gap(body,16);LinearLayout stages=card(body);label(stages,"AUTOMATIC OFFLINE PIPELINE",11,ACCENT);gap(stages,8);label(stages,"Select independent stages for Start automatic offline dub. No cloud AI calls are made.",13,MUTED);gap(stages,8);
         for(String[] item:new String[][]{{"auto_transcribe","Transcribe video", "true"},{"auto_translate","Translate captions on device","true"},{"auto_voice","Generate offline speech", "true"}}){Switch toggle=new Switch(this);toggle.setText(item[1]);toggle.setTextColor(TEXT);toggle.setChecked(prefs.getBoolean(item[0],Boolean.parseBoolean(item[2])));toggle.setOnCheckedChangeListener((button,checked)->prefs.edit().putBoolean(item[0],checked).apply());stages.addView(toggle);}
+        Switch offlineOnly=new Switch(this);offlineOnly.setText("Block new cloud AI requests (offline-only)");offlineOnly.setTextColor(TEXT);offlineOnly.setChecked(prefs.getBoolean("offline_only",false));offlineOnly.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("offline_only",checked).apply());gap(stages,10);stages.addView(offlineOnly);label(stages,"Does not cancel a request already in progress. Explicit model downloads still use the network.",12,MUTED);
         gap(body,16); LinearLayout ai=card(body); label(ai,"NVIDIA AI TRANSLATION",11,ACCENT); gap(ai,8); label(ai,"API credential",15,TEXT); gap(ai,6);
         label(ai,"Your key is encrypted with Android Keystore. Translation sends transcript text to NVIDIA and may consume your quota. Models and prices depend on your account.",13,MUTED); gap(ai,10);
         EditText apiKey=input("Paste NVIDIA API key"); apiKey.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); ai.addView(apiKey,new LinearLayout.LayoutParams(-1,dp(48)));
