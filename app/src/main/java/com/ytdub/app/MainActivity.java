@@ -40,14 +40,17 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private boolean prepared;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private MediaPlayer dub;
+    private TimedDubPlayer timedDub;
     private SecureKeyStore secure;
     private boolean generating;
     private TextView captions;
+    private Switch dubToggle;
     private java.util.List<SubtitleService.Cue> cues = java.util.Collections.emptyList();
     private final Runnable syncDub = new Runnable() { public void run() {
         if(video==null || !prepared) return;
         try {
             if(captions!=null) captions.setText(prefs.getBoolean("captions",true) ? SubtitleService.at(cues,video.getCurrentPosition()) : "");
+            if(timedDub!=null) {try {timedDub.sync(video.getCurrentPosition(),video.isPlaying(),prefs.getFloat("speed",1f));} catch(Exception e) {timedDub.release(); timedDub=null; toast("Unable to play timed speech: "+e.getMessage());}}
             if(dub!=null) {
                 int position=video.getCurrentPosition();
                 if(video.isPlaying() && position<dub.getDuration()) {
@@ -56,7 +59,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 } else if(dub.isPlaying()) dub.pause();
             }
         } catch(IllegalStateException ignored) {}
-        handler.postDelayed(this,250);
+        handler.postDelayed(this,100);
     }};
 
     @Override public void onCreate(Bundle state) {
@@ -82,7 +85,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private void title(String eyebrow,String title,String description) { label(body,eyebrow.toUpperCase(Locale.ROOT),11,ACCENT); gap(body,8); body.addView(heading(title)); gap(body,7); label(body,description,14,MUTED); gap(body,22); }
     private void show(String dest) {
-        savePosition(); handler.removeCallbacks(syncDub); captions=null; cues=java.util.Collections.emptyList(); releaseDub(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
+        savePosition(); handler.removeCallbacks(syncDub); captions=null; dubToggle=null; cues=java.util.Collections.emptyList(); releaseDub(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
         page=dest; root=column(); root.setBackgroundColor(BG); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(20),dp(18),dp(20),dp(14));
         TextView brand=text("◉  DUB STUDIO",16,TEXT); brand.setTypeface(null,Typeface.BOLD); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1)); TextView badge=text("ANDROID  /  PREVIEW",10,ACCENT); top.addView(badge); root.addView(top);
@@ -96,13 +99,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     @Override protected void onActivityResult(int request,int result,Intent data) { super.onActivityResult(request,result,data);
         if(request==PICK_SUBTITLE && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
             try(java.io.InputStream in=getContentResolver().openInputStream(data.getData()); java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
-                if(in==null) throw new java.io.IOException("Cannot open file"); byte[] buf=new byte[8192]; int n,total=0; while((n=in.read(buf))!=-1){total+=n;if(total>1024*1024)throw new java.io.IOException("Subtitle is larger than 1 MB");out.write(buf,0,n);} String content=out.toString("UTF-8"); cues=SubtitleService.parse(content); prefs.edit().putString("subtitle:"+current,content).apply(); toast("Subtitles imported: "+cues.size()+" cues.");
+                if(in==null) throw new java.io.IOException("Cannot open file"); byte[] buf=new byte[8192]; int n,total=0; while((n=in.read(buf))!=-1){total+=n;if(total>1024*1024)throw new java.io.IOException("Subtitle is larger than 1 MB");out.write(buf,0,n);} String content=out.toString("UTF-8"); cues=SubtitleService.parse(content); prefs.edit().putString("subtitle:"+current,content).putString("original_subtitle:"+current,content).apply(); toast("Subtitles imported: "+cues.size()+" cues.");
             }catch(Exception e){toast("Could not import subtitles: "+e.getMessage());} return;
         }
         if(request==PICK_VIDEO && result==RESULT_OK && data!=null && data.getData()!=null) { Uri u=data.getData(); try { getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(SecurityException e) { toast("This provider did not grant persistent access."); } open(u,displayName(u)); } }
     private String displayName(Uri u) { try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) { if(c!=null&&c.moveToFirst()) return c.getString(0); } catch(Exception ignored) {} return "Video"; }
     private JSONArray entries() { try { return new JSONArray(prefs.getString("library","[]")); } catch(Exception e) { return new JSONArray(); } }
-    private void open(Uri uri,String name) { current=uri; JSONArray old=entries(), next=new JSONArray(); try { JSONObject o=new JSONObject(); o.put("uri",uri.toString()); o.put("name",name); next.put(o); for(int i=0;i<old.length();i++) if(!uri.toString().equals(old.getJSONObject(i).optString("uri"))) next.put(old.getJSONObject(i)); } catch(JSONException ignored) {} prefs.edit().putString("library",next.toString()).putString("current",uri.toString()).apply(); show("Dub Video"); }
+    private void open(Uri uri,String name) { savePosition(); if(video!=null){video.stopPlayback();video=null;prepared=false;} current=uri; JSONArray old=entries(), next=new JSONArray(); try { JSONObject o=new JSONObject(); o.put("uri",uri.toString()); o.put("name",name); next.put(o); for(int i=0;i<old.length();i++) if(!uri.toString().equals(old.getJSONObject(i).optString("uri"))) next.put(old.getJSONObject(i)); } catch(JSONException ignored) {} prefs.edit().putString("library",next.toString()).putString("current",uri.toString()).apply(); show("Dub Video"); }
     private void home() {
         title("Your creative workspace","Make every story travel.","A quieter place to watch, write and prepare your next dub.");
         LinearLayout c=card(body); label(c,"START WITH A VIDEO",11,ACCENT); gap(c,10); label(c,"Bring your own media",21,TEXT); gap(c,7); label(c,"Open a local video for offline playback, or visit a YouTube link in its official player.",14,MUTED);
@@ -123,16 +126,20 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         gap(c,12); label(c,"Use the player controls to seek. Playback position is saved on leaving.",12,MUTED);
         Switch captionToggle=new Switch(this); captionToggle.setText("Show imported captions"); captionToggle.setTextColor(TEXT); captionToggle.setChecked(prefs.getBoolean("captions",true)); captionToggle.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("captions",checked).apply()); c.addView(captionToggle);
         addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
+        TextView captionStatus=text("",12,MUTED); c.addView(captionStatus);
+        addButton(c,"Translate imported captions with NVIDIA",false,()->translateCaptions(captionStatus));
+        addButton(c,"Restore original captions",false,()->{String sub=prefs.getString("original_subtitle:"+current,""); try{cues=SubtitleService.parse(sub);prefs.edit().putString("subtitle:"+current,sub).apply();toast("Original captions restored.");}catch(Exception e){toast("Import captions first.");}});
         addButton(c,"Choose another video",false,this::pick);
-        gap(body,20); LinearLayout notes=card(body); label(notes,"TRANSCRIPT NOTES",11,ACCENT); gap(notes,8); label(notes,"Original & translation",19,TEXT); gap(notes,6); label(notes,"Provide or edit a transcript. NVIDIA translation sends text to NVIDIA; on-device speech creates a separate audio track starting at the beginning of the video. It does not align individual sentences.",13,MUTED); gap(notes,12);
+        gap(body,20); LinearLayout notes=card(body); label(notes,"TRANSCRIPT NOTES",11,ACCENT); gap(notes,8); label(notes,"Original & translation",19,TEXT); gap(notes,6); label(notes,"Import timed captions above and translate them if needed, then generate a timed offline dub. You can also translate and speak untimed notes below.",13,MUTED); gap(notes,12);
         EditText original=input("Original transcript"); original.setSingleLine(false); original.setMinLines(3); notes.addView(original,new LinearLayout.LayoutParams(-1,-2)); gap(notes,10); EditText translated=input("Translated transcript"); translated.setSingleLine(false); translated.setMinLines(3); notes.addView(translated,new LinearLayout.LayoutParams(-1,-2)); String key=current.toString(); original.setText(prefs.getString("original:"+key,"")); translated.setText(prefs.getString("translated:"+key,""));
         addButton(notes,"Save notes",false,()->{ prefs.edit().putString("original:"+key,original.getText().toString()).putString("translated:"+key,translated.getText().toString()).apply(); toast("Notes saved on this device."); });
         TextView aiStatus=text("",12,MUTED); gap(notes,10); notes.addView(aiStatus);
         addButton(notes,"Translate with NVIDIA",true,()->translate(original,translated,aiStatus,key));
-        addButton(notes,"Generate offline speech track",true,()->generateDub(translated.getText().toString(),key,aiStatus));
-        addButton(notes,"Delete generated speech track",false,()->{ releaseDub(); File f=dubFile(key); if(!f.exists() || f.delete()) { prefs.edit().putBoolean("dub:"+key,false).apply(); toast("Generated track removed."); } else toast("Could not remove generated track."); });
-        Switch dubbed=new Switch(this); dubbed.setText("Play generated speech track"); dubbed.setTextColor(TEXT); dubbed.setChecked(prefs.getBoolean("dub:"+key,false)); dubbed.setOnCheckedChangeListener((b,enabled)->{ prefs.edit().putBoolean("dub:"+key,enabled).apply(); if(enabled) loadDub(); else releaseDub(); }); gap(notes,12); notes.addView(dubbed);
-        addButton(notes,"Read translated text",false,()->{ if(!ttsReady) { toast("Text-to-speech is not ready. Install a voice in Android settings."); return; } String lang=prefs.getString("language","en"); int result=tts.setLanguage(Locale.forLanguageTag(lang)); if(result==TextToSpeech.LANG_MISSING_DATA||result==TextToSpeech.LANG_NOT_SUPPORTED) { toast("Install a compatible voice in Android text-to-speech settings."); return; } String content=translated.getText().toString().trim(); if(content.isEmpty()) { toast("Add translated text first."); return; } tts.speak(content,TextToSpeech.QUEUE_FLUSH,null,"translation"); }); addButton(notes,"Stop reading",false,()->tts.stop());
+        addButton(notes,"Generate timed offline dub from captions",true,()->generateTimedDub(key,aiStatus));
+        addButton(notes,"Generate untimed speech from notes",false,()->generateDub(translated.getText().toString(),key,aiStatus));
+        addButton(notes,"Delete generated speech track",false,()->{ releaseDub(); File f=dubFile(key); if(!f.exists() || f.delete()) { deleteTimedDub(key); prefs.edit().putBoolean("dub:"+key,false).apply(); toast("Generated track removed."); } else toast("Could not remove generated track."); });
+        Switch dubbed=new Switch(this); dubToggle=dubbed; dubbed.setText("Play generated speech track"); dubbed.setTextColor(TEXT); dubbed.setChecked(prefs.getBoolean("dub:"+key,false)); dubbed.setOnCheckedChangeListener((b,enabled)->{ prefs.edit().putBoolean("dub:"+key,enabled).apply(); if(enabled) loadDub(); else releaseDub(); }); gap(notes,12); notes.addView(dubbed);
+        addButton(notes,"Read translated text",false,()->{ if(generating){toast("Speech generation is in progress.");return;} if(!ttsReady) { toast("Text-to-speech is not ready. Install a voice in Android settings."); return; } String lang=prefs.getString("language","en"); int result=tts.setLanguage(Locale.forLanguageTag(lang)); if(result==TextToSpeech.LANG_MISSING_DATA||result==TextToSpeech.LANG_NOT_SUPPORTED) { toast("Install a compatible voice in Android text-to-speech settings."); return; } String content=translated.getText().toString().trim(); if(content.isEmpty()) { toast("Add translated text first."); return; } tts.speak(content,TextToSpeech.QUEUE_FLUSH,null,"translation"); }); addButton(notes,"Stop reading",false,()->{if(generating)toast("Speech generation is in progress.");else tts.stop();});
     }
     private void seek(int delta) { if(video!=null&&prepared) video.seekTo(Math.max(0,Math.min(video.getDuration(),video.getCurrentPosition()+delta))); }
     private void savePosition() { if(video!=null&&current!=null&&prepared) { try { prefs.edit().putInt("pos:"+current,video.getCurrentPosition()).apply(); } catch(Exception ignored) {} } }
@@ -151,9 +158,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         try { byte[] bytes=MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8")); StringBuilder b=new StringBuilder(); for(byte x:bytes)b.append(String.format(Locale.ROOT,"%02x",x & 255)); return b.toString(); } catch(Exception e){throw new IllegalStateException(e);}
     }
     private File dubFile(String key) { return new File(getFilesDir(),"dub-"+hash(key)+".wav"); }
-    private void releaseDub() { if(dub!=null) { try {dub.release();} catch(Exception ignored) {} dub=null; } }
+    private void releaseDub() { if(timedDub!=null){timedDub.release();timedDub=null;} if(dub!=null) { try {dub.release();} catch(Exception ignored) {} dub=null; } }
     private void loadDub() {
         releaseDub(); if(current==null || !prefs.getBoolean("dub:"+current,false)) return;
+        String k=current.toString(); String dir=prefs.getString("timed_dir:"+k,""); String manifest=prefs.getString("timed_manifest:"+k,"");
+        if(!dir.isEmpty() && !manifest.isEmpty()){try {timedDub=new TimedDubPlayer(new File(getFilesDir(),dir),manifest);return;}catch(Exception e){toast("Timed dub is unavailable.");}}
         File file=dubFile(current.toString()); if(!file.isFile()){toast("Generate a speech track first."); return;}
         try { dub=new MediaPlayer(); dub.setDataSource(file.getAbsolutePath()); dub.prepare(); } catch(Exception e) { releaseDub(); toast("Cannot play generated speech track."); }
     }
@@ -183,8 +192,56 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if(chosen==null){toast("No installed offline voice for this language. Install voice data in Android settings.");return;}
         if(tts.setVoice(chosen)!=TextToSpeech.SUCCESS){toast("Could not select the offline voice.");return;}
         final File output=dubFile(key), temp=new File(getCacheDir(),"speech-"+System.nanoTime()+".wav"); final String id="dub-"+System.nanoTime(); generating=true; status.setText("Generating with offline voice "+chosen.getName()+"…");
-        tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String utteranceId){} public void onError(String utteranceId){finish(utteranceId,false);} public void onDone(String utteranceId){finish(utteranceId,true);} private void finish(String utteranceId,boolean ok){if(!id.equals(utteranceId))return; runOnUiThread(()->{generating=false; if(ok && temp.isFile() && temp.length()>44){releaseDub(); if(temp.renameTo(output)){prefs.edit().putBoolean("dub:"+key,true).apply();status.setText("Speech track saved. Enable the track toggle to play it."); if(current!=null&&key.equals(current.toString()))loadDub();}else{temp.delete();status.setText("Could not save generated track.");}} else {temp.delete();status.setText("Speech generation failed in the installed engine.");}});}});
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String utteranceId){} public void onError(String utteranceId){finish(utteranceId,false);} public void onDone(String utteranceId){finish(utteranceId,true);} private void finish(String utteranceId,boolean ok){if(!id.equals(utteranceId))return; runOnUiThread(()->{generating=false; if(ok && temp.isFile() && temp.length()>44){releaseDub(); if(temp.renameTo(output)){deleteTimedDub(key); prefs.edit().putBoolean("dub:"+key,true).apply();status.setText("Speech track saved. Enable the track toggle to play it."); if(current!=null&&key.equals(current.toString())){if(dubToggle!=null)dubToggle.setChecked(true);loadDub();}}else{temp.delete();status.setText("Could not save generated track.");}} else {temp.delete();status.setText("Speech generation failed in the installed engine.");}});}});
         if(tts.synthesizeToFile(content,null,temp,id)!=TextToSpeech.SUCCESS){generating=false;temp.delete();status.setText("Speech engine rejected the request.");}
+    }
+    private void deleteTimedDub(String key) {
+        String dir=prefs.getString("timed_dir:"+key,"");
+        prefs.edit().remove("timed_dir:"+key).remove("timed_manifest:"+key).apply();
+        if(dir.startsWith("timed-") && !dir.contains("/")) removeDirectory(new File(getFilesDir(),dir));
+    }
+    private static void removeDirectory(File dir) {File[] files=dir.listFiles(); if(files!=null)for(File f:files)if(f.isFile())f.delete(); dir.delete();}
+    private void translateCaptions(TextView status) {
+        if(current==null || cues.isEmpty()){toast("Import SRT or VTT captions first.");return;}
+        final String apiKey; try{apiKey=secure.load();}catch(Exception e){toast("Unable to read stored key.");return;}
+        String model=prefs.getString("nvidia_model",""),lang=prefs.getString("language","en"), key=current.toString();
+        if(apiKey.isEmpty()||model.isEmpty()){toast("Save an NVIDIA key and select a model in Settings.");return;}
+        java.util.List<SubtitleService.Cue> source=new java.util.ArrayList<>(cues);
+        if(source.size()>500){toast("At most 500 captions per translation.");return;}
+        status.setText("Translating 0 / "+source.size()+" cues…");
+        network.execute(()->{try {java.util.List<SubtitleService.Cue> result=new java.util.ArrayList<>(); NvidiaApiService client=new NvidiaApiService(apiKey); int i=0;
+            for(SubtitleService.Cue c:source) {
+                if(Thread.currentThread().isInterrupted())return;
+                String cache="translation:"+hash(model+"\n"+lang+"\n"+c.text); String translated=prefs.getString(cache,null);
+                if(translated==null){translated=client.translate(model,lang,c.text).text; prefs.edit().putString(cache,translated).apply();}
+                result.add(new SubtitleService.Cue(c.start,c.end,translated)); final int progress=++i; runOnUiThread(()->status.setText("Translated "+progress+" / "+source.size()+" cues"));
+            }
+            String sub=SubtitleService.format(result); prefs.edit().putString("subtitle:"+key,sub).apply();
+            runOnUiThread(()->{if(current!=null && current.toString().equals(key))cues=result;status.setText("Caption translation complete. Review before generating speech.");});
+        } catch(Exception e){runOnUiThread(()->status.setText("Translation stopped: "+e.getMessage()+". Original captions retained."));}});
+    }
+    private void generateTimedDub(String key,TextView status) {
+        if(generating){toast("Speech generation is already running.");return;} if(!ttsReady){toast("Android text-to-speech is not ready.");return;}
+        final java.util.List<SubtitleService.Cue> source=new java.util.ArrayList<>(cues);
+        try{SubtitleService.validateDub(source,TextToSpeech.getMaxSpeechInputLength());}catch(IllegalArgumentException e){toast(e.getMessage());return;}
+        Locale locale=Locale.forLanguageTag(prefs.getString("language","en")); Voice selected=null;
+        if(tts.getVoices()!=null)for(Voice v:tts.getVoices())if(!v.isNetworkConnectionRequired() && v.getLocale().getLanguage().equals(locale.getLanguage()) && (v.getFeatures()==null || !v.getFeatures().contains("notInstalled"))){selected=v;if(v.getLocale().equals(locale))break;}
+        if(selected==null || tts.setVoice(selected)!=TextToSpeech.SUCCESS){toast("Install an offline voice for this language in Android settings.");return;}
+        String dirname="timed-"+hash(key)+"-"+System.nanoTime(); File dir=new File(getFilesDir(),dirname); if(!dir.mkdir()){toast("Cannot create speech directory.");return;}
+        generating=true; JSONArray manifest=new JSONArray(); String prefix="cue-"+System.nanoTime()+"-";
+        class Job extends UtteranceProgressListener {
+            int index=0; boolean ended=false;
+            void fail(String msg){if(ended)return;ended=true;generating=false;removeDirectory(dir);status.setText(msg);}
+            void next(){
+                if(ended)return;
+                if(index==source.size()) {ended=true; generating=false; releaseDub(); deleteTimedDub(key); prefs.edit().putString("timed_dir:"+key,dirname).putString("timed_manifest:"+key,manifest.toString()).putBoolean("dub:"+key,true).apply(); status.setText("Timed dub ready: "+index+" cues. Enable the speech track toggle.");if(current!=null && key.equals(current.toString())){if(dubToggle!=null)dubToggle.setChecked(true);loadDub();}return;}
+                SubtitleService.Cue cue=source.get(index); status.setText("Generating offline speech "+(index+1)+" / "+source.size());
+                File out=new File(dir,index+".wav"); if(tts.synthesizeToFile(cue.text,null,out,prefix+index)!=TextToSpeech.SUCCESS)fail("Speech engine rejected cue "+(index+1));
+            }
+            public void onStart(String id){} public void onError(String id){if(id.startsWith(prefix))runOnUiThread(()->fail("Speech generation failed at cue "+(index+1)));}
+            public void onDone(String id){if(!id.startsWith(prefix))return;runOnUiThread(()->{if(ended||!id.equals(prefix+index))return;File f=new File(dir,index+".wav");if(!f.isFile()||f.length()<=44){fail("Speech engine produced an empty cue.");return;}try{SubtitleService.Cue c=source.get(index);manifest.put(new JSONObject().put("start",c.start).put("end",c.end));index++;next();}catch(Exception e){fail("Could not save timed dub.");}});}
+        }
+        Job job=new Job();tts.setOnUtteranceProgressListener(job);job.next();
     }
     private void settings() {
         title("Preferences","Make it yours","Playback and text-to-speech preferences are saved on this device.");
@@ -198,6 +255,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         addButton(ai,"Remove API key",false,()->{secure.clear();toast("API key removed.");});
         gap(body,16); LinearLayout voice=card(body); label(voice,"TEXT-TO-SPEECH",11,ACCENT); gap(voice,8); label(voice,"Language tag",15,TEXT); gap(voice,7); label(voice,"For example en, hi, ml or es. Voice data must be installed in Android settings.",13,MUTED); gap(voice,9); EditText lang=input("en"); lang.setText(prefs.getString("language","en")); voice.addView(lang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(voice,"Save language",false,()->{ String value=lang.getText().toString().trim(); if(value.isEmpty()||Locale.forLanguageTag(value).getLanguage().isEmpty()) { toast("Enter a valid language tag."); return; } prefs.edit().putString("language",value).apply(); toast("Language saved."); }); addButton(voice,"Android voice settings",false,()->{ try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch(Exception e) { toast("Open text-to-speech settings on your device."); } });
     }
-    @Override protected void onPause() { savePosition(); if(video!=null && video.isPlaying()) video.pause(); if(dub!=null && dub.isPlaying()) dub.pause(); super.onPause(); }
+    @Override protected void onPause() { savePosition(); if(video!=null && video.isPlaying()) video.pause(); if(dub!=null && dub.isPlaying()) dub.pause(); if(timedDub!=null) timedDub.release(); super.onPause(); }
     @Override protected void onDestroy() { if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 }

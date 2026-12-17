@@ -34,6 +34,24 @@ final class SubtitleService {
         if(cues.isEmpty())throw new IllegalArgumentException("No valid SRT/VTT cues found");
         return cues;
     }
+    static String format(List<Cue> cues) {
+        StringBuilder out=new StringBuilder(); int i=1;
+        for(Cue cue:cues) out.append(i++).append("\n").append(formatTime(cue.start)).append(" --> ").append(formatTime(cue.end)).append("\n").append(cue.text).append("\n\n");
+        return out.toString();
+    }
+    private static String formatTime(long t) {
+        return String.format(java.util.Locale.ROOT,"%02d:%02d:%02d,%03d", t/3600000, (t/60000)%60,(t/1000)%60,t%1000);
+    }
+    static void validateDub(List<Cue> cues, int maxTextLength) {
+        if(cues.isEmpty()) throw new IllegalArgumentException("Import subtitles first.");
+        if(cues.size()>500) throw new IllegalArgumentException("At most 500 cues per dub.");
+        long end=0;
+        for(Cue c:cues) {
+            if(c.start<end) throw new IllegalArgumentException("Cues overlap or are out of order. Edit the subtitle file first.");
+            if(c.text.length()>maxTextLength) throw new IllegalArgumentException("A cue is too long for the speech engine.");
+            end=c.end;
+        }
+    }
     static String at(List<Cue> cues,long millis) {
         StringBuilder result=new StringBuilder(); for(Cue c:cues) if(millis>=c.start&&millis<c.end) {if(result.length()>0)result.append('\n');result.append(c.text);} return result.toString();
     }
