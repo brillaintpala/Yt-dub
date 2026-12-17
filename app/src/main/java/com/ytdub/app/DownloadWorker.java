@@ -67,12 +67,14 @@ public final class DownloadWorker extends Worker {
                     p.edit().putLong("done",done).putLong("total",done).putString("state","complete").remove("error").apply();return Result.success();
                 } finally {if(conn!=null)conn.disconnect();}
             } catch(Exception e) {
-                if(isStopped())return Result.success();
+                // A replaced or paused transfer must never overwrite the new transfer's state.
+                if(isStopped()||!ownsTransfer(id,p.getString("id",""),p.getString("state","")))return Result.success();
                 if(e instanceof Retryable||e instanceof SocketTimeoutException||e instanceof UnknownHostException){p.edit().putString("error","Temporary network error; Android will retry.").apply();return Result.retry();}
                 p.edit().putString("state","failed").putString("error",e.getMessage()==null?"Download failed":e.getMessage()).apply();return Result.failure();
             }
         }
     }
+    static boolean ownsTransfer(String workerId,String currentId,String state){return workerId!=null&&workerId.equals(currentId)&&"running".equals(state);}
     static void enqueue(Context context,String id,String url){
         Data data=new Data.Builder().putString("id",id).putString("url",url).build();
         OneTimeWorkRequest request=new OneTimeWorkRequest.Builder(DownloadWorker.class).setInputData(data).setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS).build();
