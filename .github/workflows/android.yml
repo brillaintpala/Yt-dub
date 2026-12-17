@@ -25,7 +25,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Build and run unit tests
+        run: |
+          set -o pipefail
+          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/build.log || { tail -n 80 /tmp/build.log | while IFS= read -r line; do echo "::error::$line"; done; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: dub-studio-debug-apk
@@ -67,6 +70,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Prepare verified offline speech test fixtures
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
           curl -fL --retry 3 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o app/src/androidTest/assets/test-model.zip
           echo '30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  app/src/androidTest/assets/test-model.zip' | sha256sum --check
           curl -fL --retry 3 https://raw.githubusercontent.com/alphacep/vosk-api/62eff59f481bed86f32c16f0b5748902fee6a8f6/python/example/test.wav -o /tmp/vosk-speech.wav
