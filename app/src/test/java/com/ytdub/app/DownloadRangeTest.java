@@ -1,0 +1,10 @@
+package com.ytdub.app;
+import org.junit.Test;
+import static org.junit.Assert.*;
+public class DownloadRangeTest {
+ @Test public void acceptsCompleteRemainder()throws Exception {assertEquals(100,DownloadRange.validate("bytes 10-99/100",10,90));}
+ @Test(expected=java.io.IOException.class) public void rejectsWrongStart()throws Exception {DownloadRange.validate("bytes 9-99/100",10,91);}
+ @Test(expected=java.io.IOException.class) public void rejectsIncompleteRange()throws Exception {DownloadRange.validate("bytes 10-50/100",10,41);}
+ @Test(expected=java.io.IOException.class) public void rejectsWrongBodyLength()throws Exception {DownloadRange.validate("bytes 10-99/100",10,80);}
+ @Test(expected=java.io.IOException.class) public void rejectsUnknownTotal()throws Exception {DownloadRange.validate("bytes 10-99/*",10,90);}
+}
