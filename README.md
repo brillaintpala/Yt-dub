@@ -66,3 +66,5 @@ For background preservation, the player can link and play a separately prepared 
 When importing a Vosk ZIP, you may enter a trusted SHA-256 digest obtained independently from the model distributor. The archive is checked before extraction; without a digest, only structural and Vosk model-load validation is performed.
 
 The library displays available duration and video thumbnails, language preferences, generated-track status and whether a file is app-private or provider-managed. **Manage generated files** removes captions, notes, a generated dub or a background reference independently without deleting the source video. Provider-managed files may require their own offline availability settings.
+
+Use **Fullscreen** to move the active video and captions into a fullscreen player without reopening the media. The back button or **Exit fullscreen** restores the workspace.
