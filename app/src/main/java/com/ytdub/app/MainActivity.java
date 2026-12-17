@@ -164,7 +164,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         Switch originalToggle=new Switch(this);originalToggle.setText("Show original captions (dual if both enabled)");originalToggle.setTextColor(TEXT);originalToggle.setChecked(prefs.getBoolean("original_captions",false));originalToggle.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("original_captions",checked).apply());c.addView(originalToggle);
         addButton(c,"Caption appearance and timing",false,this::captionSettings);
         TextView captionStatus=text("",12,MUTED); c.addView(captionStatus);
-        addButton(c,"Start automatic offline dub",true,()->runOfflineDub(captionStatus));
+        addButton(c,"Start automatic dub",true,()->chooseAutomaticMode(captionStatus));
         addButton(c,"Transcribe video offline",true,()->transcribeVideo(captionStatus));
         addButton(c,"Transcribe with NVIDIA (online)",false,()->new AlertDialog.Builder(this).setTitle("Send audio to NVIDIA?").setMessage("The selected video's audio will be sent to NVIDIA in short chunks, which may consume quota. The video is not uploaded. Captions will have approximate chunk timings.").setNegativeButton("Cancel",null).setPositiveButton("Transcribe",(d,w)->transcribeNvidia(captionStatus)).show());
         addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
@@ -274,6 +274,30 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         addButton(other,"Open official Vosk model catalog",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://alphacephei.com/vosk/models")));}catch(Exception e){toast("No browser available.");}});
         addButton(other,"Import downloaded Vosk model ZIP",true,()->{if(speechBusy){toast("A speech operation is running.");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_VOSK);});
         addButton(other,"Remove speech model",false,()->{if(speechBusy){toast("A speech operation is running.");return;}new AlertDialog.Builder(this).setMessage("Remove the installed speech model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{VoskModelManager.delete(model);show("Offline Models");}).show();});
+    }
+    private void chooseAutomaticMode(TextView status){
+        String[] modes={"Offline · on-device transcription, translation and voice", "Hybrid · offline transcription and voice, NVIDIA translation", "Online · NVIDIA transcription, translation and voice"};
+        new AlertDialog.Builder(this).setTitle("Choose dubbing mode").setItems(modes,(dialog,which)->{
+            if(which==0){runOfflineDub(status);return;}
+            new AlertDialog.Builder(this).setTitle("Send data to NVIDIA?").setMessage(which==1?"The transcript text will be sent to NVIDIA for translation. Your video and audio stay on this device. API requests may consume quota.":"Audio chunks and translated caption text will be sent to NVIDIA for processing. The video itself is not uploaded. API requests may consume quota.").setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->runCloudDub(which==2,status)).show();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void runCloudDub(boolean online,TextView status){
+        if(current==null||speechBusy||generating){toast("Open a video and wait for ongoing speech processing.");return;}
+        final boolean transcribe=prefs.getBoolean("auto_transcribe",true),translate=prefs.getBoolean("auto_translate",true),speak=prefs.getBoolean("auto_voice",true);
+        if(!transcribe&&!translate&&!speak){toast("Enable at least one automatic stage in Settings.");return;}
+        if(transcribe&&!online&&!VoskModelManager.installed(this).isDirectory()){toast("Import a Vosk model in Offline Models first.");return;}
+        final java.util.List<SubtitleService.Cue> existing=new java.util.ArrayList<>(cues);if(!transcribe&&existing.isEmpty()){toast("Import or generate captions first, or enable automatic transcription.");return;}
+        final String api;try{api=secure.load();}catch(Exception e){toast("Cannot read NVIDIA key.");return;}if(api.isEmpty()){toast("Save your NVIDIA key in Settings first.");return;}
+        final String model=prefs.getString("nvidia_model",""),from=prefs.getString("source_language","en"),to=prefs.getString("language","en");
+        if(translate&&model.isEmpty()){toast("Select an NVIDIA chat model in Settings.");return;}if(online&&transcribe&&!from.contains("-")){toast("Set a full source language tag, e.g. en-US.");return;}if(online&&speak&&(prefs.getString("nvidia_voice","").isEmpty()||!to.contains("-"))){toast("Select an NVIDIA voice and full target language tag in Settings.");return;}
+        final Uri input=current;final String key=input.toString();speechBusy=true;status.setText("Starting "+(online?"online":"hybrid")+" pipeline…");
+        processing.execute(()->{try{
+            java.util.List<SubtitleService.Cue> source;if(transcribe){final long[] last={0};VideoTranscriptionService.Progress progress=(position,duration)->{long now=android.os.SystemClock.elapsedRealtime();if(now-last[0]>700){last[0]=now;runOnUiThread(()->status.setText(String.format(Locale.ROOT,"Transcribing audio: %d:%02d",position/60000,(position/1000)%60)));}};source=online?AutoDubbingService.transcribeNvidia(getApplicationContext(),input,api,from,progress):VideoTranscriptionService.transcribe(getApplicationContext(),input,progress);prefs.edit().putString("original_subtitle:"+key,SubtitleService.format(source)).apply();}else source=existing;
+            java.util.List<SubtitleService.Cue> result=new java.util.ArrayList<>();if(translate){NvidiaApiService service=new NvidiaApiService(api);int i=0;for(SubtitleService.Cue cue:source){if(Thread.currentThread().isInterrupted())throw new InterruptedException("Cancelled");String cache="translation:"+hash(model+"\n"+to+"\n"+cue.text);String text=prefs.getString(cache,null);if(text==null){text=service.translate(model,to,cue.text).text;prefs.edit().putString(cache,text).apply();}result.add(new SubtitleService.Cue(cue.start,cue.end,text));int progress=++i;runOnUiThread(()->status.setText("NVIDIA translation "+progress+" / "+source.size()));}}else result.addAll(source);
+            if(speak)SubtitleService.validateDub(result,online?1500:TextToSpeech.getMaxSpeechInputLength());prefs.edit().putString("subtitle:"+key,SubtitleService.format(result)).apply();
+            runOnUiThread(()->{speechBusy=false;if(current==null||!key.equals(current.toString())||!"Dub Video".equals(page)){status.setText("Captions saved. Reopen the video to generate speech.");return;}if(transcribe)originalCues=new java.util.ArrayList<>(source);cues=result;if(!speak)status.setText("Processing complete; voice generation disabled.");else if(online)generateNvidiaDub(key,status);else generateTimedDub(key,status);});
+        }catch(Exception e){runOnUiThread(()->{speechBusy=false;status.setText("Dubbing stopped: "+e.getMessage());});}});
     }
     /** Explicitly offline: Vosk, downloaded ML Kit models, and an installed Android TTS voice. */
     private void runOfflineDub(TextView status) {
