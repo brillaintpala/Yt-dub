@@ -13,27 +13,35 @@ import java.util.*;
 /** Offline Vosk transcription. Decodes and processes audio incrementally, not the whole video. */
 final class VideoTranscriptionService {
     interface Progress {void update(long positionMs,long durationMs);}
+    interface AudioSink {void accept(byte[] pcm,long offsetMs) throws Exception;}
     static List<SubtitleService.Cue> transcribe(Context context,Uri video,Progress progress) throws Exception {
-        MediaExtractor extractor=new MediaExtractor(); MediaCodec codec=null;
         try(Model model=new Model(VoskModelManager.installed(context).getAbsolutePath()); Recognizer recognizer=new Recognizer(model,16000)) {
-            recognizer.setWords(true); extractor.setDataSource(context,video,null); int track=-1;
+            recognizer.setWords(true); List<SubtitleService.Cue> cues=new ArrayList<>(); long[] offset={0};
+            decode(context,video,progress,(pcm,start)->{offset[0]=start;if(recognizer.acceptWaveForm(pcm,pcm.length))append(cues,recognizer.getResult(),start);});
+            append(cues,recognizer.getFinalResult(),offset[0]);if(cues.isEmpty())throw new IOException("No speech was recognized. Check the model language and audio track.");return cues;
+        }
+    }
+    /** Delivers small PCM chunks; never buffers the full media. */
+    static void decode(Context context,Uri video,Progress progress,AudioSink sink)throws Exception {
+        MediaExtractor extractor=new MediaExtractor(); MediaCodec codec=null;
+        try {
+            extractor.setDataSource(context,video,null); int track=-1;
             for(int i=0;i<extractor.getTrackCount();i++){String mime=extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME); if(mime!=null&&mime.startsWith("audio/")){track=i;break;}}
             if(track<0)throw new IOException("No supported audio track found in video");
             extractor.selectTrack(track); MediaFormat format=extractor.getTrackFormat(track); String mime=format.getString(MediaFormat.KEY_MIME);
             long duration=format.containsKey(MediaFormat.KEY_DURATION)?format.getLong(MediaFormat.KEY_DURATION)/1000:0;
             codec=MediaCodec.createDecoderByType(mime); codec.configure(format,null,null,0);codec.start();
-            boolean inputDone=false,outputDone=false;MediaCodec.BufferInfo info=new MediaCodec.BufferInfo(); int rate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE), channels=format.getInteger(MediaFormat.KEY_CHANNEL_COUNT), encoding=AudioFormat.ENCODING_PCM_16BIT; PcmResampler resampler=new PcmResampler(rate,channels,encoding); long offsetMs=-1; List<SubtitleService.Cue> cues=new ArrayList<>();
+            boolean inputDone=false,outputDone=false;MediaCodec.BufferInfo info=new MediaCodec.BufferInfo(); int rate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE), channels=format.getInteger(MediaFormat.KEY_CHANNEL_COUNT), encoding=AudioFormat.ENCODING_PCM_16BIT; PcmResampler resampler=new PcmResampler(rate,channels,encoding); long offsetMs=-1;
             while(!outputDone){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException("Transcription cancelled");
                 if(!inputDone){int index=codec.dequeueInputBuffer(10000); if(index>=0){ByteBuffer buffer=codec.getInputBuffer(index); int size=extractor.readSampleData(buffer,0);if(size<0){codec.queueInputBuffer(index,0,0,0,MediaCodec.BUFFER_FLAG_END_OF_STREAM);inputDone=true;} else {codec.queueInputBuffer(index,0,size,extractor.getSampleTime(),0);extractor.advance();}}}
                 int index=codec.dequeueOutputBuffer(info,10000);
                 if(index==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){MediaFormat output=codec.getOutputFormat();rate=output.getInteger(MediaFormat.KEY_SAMPLE_RATE);channels=output.getInteger(MediaFormat.KEY_CHANNEL_COUNT);encoding=output.containsKey(MediaFormat.KEY_PCM_ENCODING)?output.getInteger(MediaFormat.KEY_PCM_ENCODING):AudioFormat.ENCODING_PCM_16BIT;resampler=new PcmResampler(rate,channels,encoding);}
                 else if(index>=0){
-                    if(info.size>0){if(offsetMs<0)offsetMs=Math.max(0,info.presentationTimeUs/1000);ByteBuffer buffer=codec.getOutputBuffer(index);buffer.position(info.offset);buffer.limit(info.offset+info.size);byte[] pcm=resampler.convert(buffer.slice().order(ByteOrder.LITTLE_ENDIAN));if(pcm.length>0&&recognizer.acceptWaveForm(pcm,pcm.length)) append(cues,recognizer.getResult(),offsetMs);progress.update(info.presentationTimeUs/1000,duration);}
+                    if(info.size>0){if(offsetMs<0)offsetMs=Math.max(0,info.presentationTimeUs/1000);ByteBuffer buffer=codec.getOutputBuffer(index);buffer.position(info.offset);buffer.limit(info.offset+info.size);byte[] pcm=resampler.convert(buffer.slice().order(ByteOrder.LITTLE_ENDIAN));if(pcm.length>0) sink.accept(pcm,offsetMs);progress.update(info.presentationTimeUs/1000,duration);}
                     outputDone=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;codec.releaseOutputBuffer(index,false);
                 }
             }
-            append(cues,recognizer.getFinalResult(),Math.max(0,offsetMs));if(cues.isEmpty())throw new IOException("No speech was recognized. Check the model language and audio track.");return cues;
         } finally {if(codec!=null){try{codec.stop();}catch(Exception ignored){} codec.release();}extractor.release();}
     }
     private static void append(List<SubtitleService.Cue> cues,String json,long offset) throws JSONException {

@@ -147,6 +147,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         Switch captionToggle=new Switch(this); captionToggle.setText("Show imported captions"); captionToggle.setTextColor(TEXT); captionToggle.setChecked(prefs.getBoolean("captions",true)); captionToggle.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("captions",checked).apply()); c.addView(captionToggle);
         TextView captionStatus=text("",12,MUTED); c.addView(captionStatus);
         addButton(c,"Transcribe video offline",true,()->transcribeVideo(captionStatus));
+        addButton(c,"Transcribe with NVIDIA (online)",false,()->new AlertDialog.Builder(this).setTitle("Send audio to NVIDIA?").setMessage("The selected video's audio will be sent to NVIDIA in short chunks, which may consume quota. The video is not uploaded. Captions will have approximate chunk timings.").setNegativeButton("Cancel",null).setPositiveButton("Transcribe",(d,w)->transcribeNvidia(captionStatus)).show());
         addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
         addButton(c,"Edit timed captions",false,()->{
             if(cues.isEmpty()){toast("Import or transcribe captions first.");return;}
@@ -209,6 +210,18 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         addButton(other,"Open official Vosk model catalog",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://alphacephei.com/vosk/models")));}catch(Exception e){toast("No browser available.");}});
         addButton(other,"Import downloaded Vosk model ZIP",true,()->{if(speechBusy){toast("A speech operation is running.");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_VOSK);});
         addButton(other,"Remove speech model",false,()->{if(speechBusy){toast("A speech operation is running.");return;}new AlertDialog.Builder(this).setMessage("Remove the installed speech model?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{VoskModelManager.delete(model);show("Offline Models");}).show();});
+    }
+    private void transcribeNvidia(TextView status) {
+        if(current==null||speechBusy){toast("Open a video and wait for any speech operation to finish.");return;}
+        final String api;try{api=secure.load();}catch(Exception e){toast("Cannot read NVIDIA key.");return;}if(api.isEmpty()){toast("Save your NVIDIA key in Settings first.");return;}
+        final String language=prefs.getString("source_language","en");if(!language.contains("-")){toast("Set a full source language tag, for example en-US, in Settings.");return;}
+        final Uri input=current;final String key=input.toString();speechBusy=true;status.setText("Preparing audio chunks for NVIDIA…");
+        processing.execute(()->{try{NvidiaAsrService client=new NvidiaAsrService(api,language);java.io.ByteArrayOutputStream chunk=new java.io.ByteArrayOutputStream();java.util.List<SubtitleService.Cue> result=new java.util.ArrayList<>();long[] offset={0},consumed={0};final int max=12*16000*2;
+            class Chunk {void flush()throws Exception {if(chunk.size()==0)return;byte[] pcm=chunk.toByteArray();String text=client.transcribe(pcm);long start=offset[0]+consumed[0]*1000/32000,end=start+pcm.length*1000/32000;if(!text.isEmpty())result.add(new SubtitleService.Cue(start,Math.max(start+100,end),text));consumed[0]+=pcm.length;chunk.reset();}}
+            Chunk sender=new Chunk();VideoTranscriptionService.decode(getApplicationContext(),input,(position,duration)->runOnUiThread(()->status.setText(String.format(Locale.ROOT,"NVIDIA audio processed: %d:%02d",position/60000,(position/1000)%60))),(pcm,start)->{offset[0]=start;int p=0;while(p<pcm.length){int n=Math.min(max-chunk.size(),pcm.length-p);chunk.write(pcm,p,n);p+=n;if(chunk.size()==max)sender.flush();}});sender.flush();
+            if(result.isEmpty())throw new java.io.IOException("No speech returned. Check source language and model availability.");String srt=SubtitleService.format(result);StringBuilder text=new StringBuilder();for(SubtitleService.Cue cue:result){if(text.length()>0)text.append(' ');text.append(cue.text);}
+            prefs.edit().putString("subtitle:"+key,srt).putString("original_subtitle:"+key,srt).putString("original:"+key,text.toString()).apply();runOnUiThread(()->{speechBusy=false;if(current!=null&&key.equals(current.toString()))cues=result;status.setText("NVIDIA transcription complete. Timings are approximate 12-second chunks; review and edit captions.");});
+        }catch(Exception e){runOnUiThread(()->{speechBusy=false;status.setText("NVIDIA transcription failed: "+e.getMessage());});}});
     }
     private void transcribeVideo(TextView status) {
         if(current==null){toast("Open a video first.");return;}if(speechBusy){toast("Another speech operation is running.");return;}
