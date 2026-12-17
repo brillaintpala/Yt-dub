@@ -50,12 +50,12 @@ public final class DownloadWorker extends Worker {
                     }
                     int code=conn.getResponseCode();if(code==429||code==500||code==502||code==503||code==504)throw new Retryable("Server returned HTTP "+code);
                     if(code!=200&&code!=206)throw new IOException("Server returned HTTP "+code);
-                    String contentRange=conn.getHeaderField("Content-Range");if(code==206){if(existing==0)throw new IOException("Unexpected partial response");DownloadRange.validate(contentRange,existing,conn.getContentLengthLong());}
+                    String contentRange=conn.getHeaderField("Content-Range");long rangeTotal=-1;if(code==206){if(existing==0)throw new IOException("Unexpected partial response");rangeTotal=DownloadRange.validate(contentRange,existing,conn.getContentLengthLong());}
                     if(code==206){String receivedTag=conn.getHeaderField("ETag"),receivedModified=conn.getHeaderField("Last-Modified");if(!etag.isEmpty() && !etag.equals(receivedTag))throw new IOException("The remote file changed; start a new download.");if(etag.isEmpty()&&!modified.isEmpty()&&!modified.equals(receivedModified))throw new IOException("The remote file changed; start a new download.");}
                     if(code==200)existing=0;
                     String type=conn.getContentType();if(type!=null&&(type.toLowerCase(Locale.ROOT).startsWith("text/")||type.toLowerCase(Locale.ROOT).contains("html")))throw new IOException("URL returned text rather than a video file.");
                     String newTag=conn.getHeaderField("ETag"),newModified=conn.getHeaderField("Last-Modified"); if(newTag==null||newTag.startsWith("W/"))newTag="";if(newModified==null)newModified="";
-                    long length=conn.getContentLengthLong(),total=length>=0?existing+length:-1;long done=existing;
+                    long length=conn.getContentLengthLong(),total=DownloadRange.expectedTotal(code,existing,length,rangeTotal);long done=existing;
                     p.edit().putString("etag",newTag).putString("modified",newModified).putLong("total",total).putLong("done",done).apply();
                     try(InputStream in=conn.getInputStream();FileOutputStream out=new FileOutputStream(part,existing>0)) {
                         byte[] buffer=new byte[65536];long last=0;int count;
