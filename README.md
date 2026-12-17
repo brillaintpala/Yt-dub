@@ -80,3 +80,5 @@ Download auto-open and automatic playback are separate switches. When the Downlo
 Caption appearance also supports font family and positioning above or below the video; fullscreen captions are shown over the video near its bottom.
 
 The Offline Models screen samples the app's process CPU and memory usage and shows available system RAM and app storage. CPU percentage is measured relative to one core and can exceed 100% on multicore devices.
+
+Successful transcripts are cached for sources that expose reliable file size and last-modified metadata. Cache keys include the source identity, metadata, recognition provider and model/language; sources without enough metadata are transcribed again rather than risking stale results. Android may clear these cached transcripts to reclaim storage.
