@@ -70,3 +70,5 @@ The library displays available duration and video thumbnails, language preferenc
 Use **Fullscreen** to move the active video and captions into a fullscreen player without reopening the media. The back button or **Exit fullscreen** restores the workspace.
 
 The target-language settings let you choose an installed offline Android TTS voice and adjust its speech-generation rate. NVIDIA voices are selected separately through live voice discovery.
+
+**Export dubbed audio as WAV** writes a separate speech track to a location you choose. Timed cue files are stitched incrementally with silence and timing fit. Export supports consistent 16-bit mono/stereo PCM WAV cues; Android engines that produce another WAV encoding cannot be stitched and will show an error. The exported track does not include original or background audio.

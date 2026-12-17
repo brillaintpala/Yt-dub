@@ -26,7 +26,7 @@ import java.util.Locale;
 
 /** Native, dependency-free preview. Media is read through Android content providers. */
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
-    private static final int PICK_VIDEO = 10, PICK_SUBTITLE = 11, PICK_VOSK = 12, EXPORT_SUBTITLE = 13, PICK_BACKGROUND = 14;
+    private static final int PICK_VIDEO = 10, PICK_SUBTITLE = 11, PICK_VOSK = 12, EXPORT_SUBTITLE = 13, PICK_BACKGROUND = 14, EXPORT_DUB = 15;
     private static final int BG=0xff0c1016, PANEL=0xff171e27, LINE=0xff27313d, TEXT=0xffedf3f5, MUTED=0xff93a3ae, ACCENT=0xffb8f36b;
     private android.content.SharedPreferences prefs;
     private LinearLayout root, body, nav;
@@ -111,6 +111,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
     private void pick() { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("video/*"); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION); startActivityForResult(i,PICK_VIDEO); }
     @Override protected void onActivityResult(int request,int result,Intent data) { super.onActivityResult(request,result,data);
+        if(request==EXPORT_DUB && result==RESULT_OK && data!=null && data.getData()!=null && current!=null){
+            String key=current.toString();Uri destination=data.getData();toast("Exporting audio…");processing.execute(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(destination,"wt")){
+                if(out==null)throw new java.io.IOException("Cannot open destination");String dir=prefs.getString("timed_dir:"+key,""),json=prefs.getString("timed_manifest:"+key,"");
+                if(!dir.isEmpty()&&!json.isEmpty()){if(!dir.startsWith("timed-")||dir.contains("/"))throw new java.io.IOException("Invalid track location");JSONArray manifest=new JSONArray(json);java.util.List<WavDubExporter.Segment> segments=new java.util.ArrayList<>();for(int i=0;i<manifest.length();i++){JSONObject item=manifest.getJSONObject(i);segments.add(new WavDubExporter.Segment(item.getLong("start"),item.getLong("end"),new File(new File(getFilesDir(),dir),i+".wav")));}WavDubExporter.export(segments,out);}
+                else{File source=dubFile(key);if(!source.isFile())throw new java.io.IOException("No speech track found");try(java.io.InputStream in=new java.io.FileInputStream(source)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}}
+                runOnUiThread(()->toast("Dubbed audio exported."));
+            }catch(Exception e){runOnUiThread(()->toast("Export failed: "+e.getMessage()));}});return;
+        }
         if(request==PICK_BACKGROUND && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
             Uri audio=data.getData();try{getContentResolver().takePersistableUriPermission(audio,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException e){toast("The provider did not grant persistent access.");}
             prefs.edit().putString("background:"+current,audio.toString()).putBoolean("background_enabled:"+current,true).apply();show("Dub Video");toast("Background audio linked. Ensure it starts at the same time as the video.");return;
@@ -190,6 +198,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         addButton(notes,"Generate timed offline dub from captions",true,()->generateTimedDub(key,aiStatus));
         addButton(notes,"Generate timed NVIDIA speech (online)",false,()->new AlertDialog.Builder(this).setTitle("Send captions to NVIDIA?").setMessage("Each caption will be sent to NVIDIA for speech generation and may consume your quota. The video is not uploaded.").setNegativeButton("Cancel",null).setPositiveButton("Generate",(d,w)->generateNvidiaDub(key,aiStatus)).show());
         addButton(notes,"Generate untimed speech from notes",false,()->generateDub(translated.getText().toString(),key,aiStatus));
+        addButton(notes,"Export dubbed audio as WAV",false,()->{if(prefs.getString("timed_dir:"+key,"").isEmpty()&&!dubFile(key).isFile()){toast("Generate a speech track first.");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("audio/wav");i.putExtra(Intent.EXTRA_TITLE,"dubbed-audio.wav");startActivityForResult(i,EXPORT_DUB);});
         addButton(notes,"Import background audio track",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("audio/*");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,PICK_BACKGROUND);});
         Switch backgroundToggle=new Switch(this);backgroundToggle.setText("Play imported background audio");backgroundToggle.setTextColor(TEXT);backgroundToggle.setChecked(prefs.getBoolean("background_enabled:"+key,false));backgroundToggle.setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("background_enabled:"+key,on).apply();if(on)loadBackground();else releaseBackground();});gap(notes,12);notes.addView(backgroundToggle);
         addButton(notes,"Remove background audio reference",false,()->{releaseBackground();prefs.edit().remove("background:"+key).putBoolean("background_enabled:"+key,false).apply();backgroundToggle.setChecked(false);toast("Background reference removed; source file was not deleted.");});
