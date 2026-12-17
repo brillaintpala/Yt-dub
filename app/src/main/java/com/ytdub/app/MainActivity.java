@@ -26,7 +26,7 @@ import java.util.Locale;
 
 /** Native, dependency-free preview. Media is read through Android content providers. */
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
-    private static final int PICK_VIDEO = 10;
+    private static final int PICK_VIDEO = 10, PICK_SUBTITLE = 11;
     private static final int BG=0xff0c1016, PANEL=0xff171e27, LINE=0xff27313d, TEXT=0xffedf3f5, MUTED=0xff93a3ae, ACCENT=0xffb8f36b;
     private android.content.SharedPreferences prefs;
     private LinearLayout root, body, nav;
@@ -42,9 +42,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private MediaPlayer dub;
     private SecureKeyStore secure;
     private boolean generating;
+    private TextView captions;
+    private java.util.List<SubtitleService.Cue> cues = java.util.Collections.emptyList();
     private final Runnable syncDub = new Runnable() { public void run() {
         if(video==null || !prepared) return;
         try {
+            if(captions!=null) captions.setText(prefs.getBoolean("captions",true) ? SubtitleService.at(cues,video.getCurrentPosition()) : "");
             if(dub!=null) {
                 int position=video.getCurrentPosition();
                 if(video.isPlaying() && position<dub.getDuration()) {
@@ -79,7 +82,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private void title(String eyebrow,String title,String description) { label(body,eyebrow.toUpperCase(Locale.ROOT),11,ACCENT); gap(body,8); body.addView(heading(title)); gap(body,7); label(body,description,14,MUTED); gap(body,22); }
     private void show(String dest) {
-        savePosition(); handler.removeCallbacks(syncDub); releaseDub(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
+        savePosition(); handler.removeCallbacks(syncDub); captions=null; cues=java.util.Collections.emptyList(); releaseDub(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
         page=dest; root=column(); root.setBackgroundColor(BG); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(20),dp(18),dp(20),dp(14));
         TextView brand=text("◉  DUB STUDIO",16,TEXT); brand.setTypeface(null,Typeface.BOLD); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1)); TextView badge=text("ANDROID  /  PREVIEW",10,ACCENT); top.addView(badge); root.addView(top);
@@ -90,7 +93,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         switch(dest) { case "Dub Video": player(); break; case "Downloads": downloads(); break; case "Library": library(); break; case "Offline Models": models(); break; case "Settings": settings(); break; default: home(); }
     }
     private void pick() { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("video/*"); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION); startActivityForResult(i,PICK_VIDEO); }
-    @Override protected void onActivityResult(int request,int result,Intent data) { super.onActivityResult(request,result,data); if(request==PICK_VIDEO && result==RESULT_OK && data!=null && data.getData()!=null) { Uri u=data.getData(); try { getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(SecurityException e) { toast("This provider did not grant persistent access."); } open(u,displayName(u)); } }
+    @Override protected void onActivityResult(int request,int result,Intent data) { super.onActivityResult(request,result,data);
+        if(request==PICK_SUBTITLE && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
+            try(java.io.InputStream in=getContentResolver().openInputStream(data.getData()); java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
+                if(in==null) throw new java.io.IOException("Cannot open file"); byte[] buf=new byte[8192]; int n,total=0; while((n=in.read(buf))!=-1){total+=n;if(total>1024*1024)throw new java.io.IOException("Subtitle is larger than 1 MB");out.write(buf,0,n);} String content=out.toString("UTF-8"); cues=SubtitleService.parse(content); prefs.edit().putString("subtitle:"+current,content).apply(); toast("Subtitles imported: "+cues.size()+" cues.");
+            }catch(Exception e){toast("Could not import subtitles: "+e.getMessage());} return;
+        }
+        if(request==PICK_VIDEO && result==RESULT_OK && data!=null && data.getData()!=null) { Uri u=data.getData(); try { getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(SecurityException e) { toast("This provider did not grant persistent access."); } open(u,displayName(u)); } }
     private String displayName(Uri u) { try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) { if(c!=null&&c.moveToFirst()) return c.getString(0); } catch(Exception ignored) {} return "Video"; }
     private JSONArray entries() { try { return new JSONArray(prefs.getString("library","[]")); } catch(Exception e) { return new JSONArray(); } }
     private void open(Uri uri,String name) { current=uri; JSONArray old=entries(), next=new JSONArray(); try { JSONObject o=new JSONObject(); o.put("uri",uri.toString()); o.put("name",name); next.put(o); for(int i=0;i<old.length();i++) if(!uri.toString().equals(old.getJSONObject(i).optString("uri"))) next.put(old.getJSONObject(i)); } catch(JSONException ignored) {} prefs.edit().putString("library",next.toString()).putString("current",uri.toString()).apply(); show("Dub Video"); }
@@ -106,12 +115,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if(current==null) { String saved=prefs.getString("current",null); if(saved!=null) current=Uri.parse(saved); }
         if(current==null) { LinearLayout c=card(body); label(c,"No video selected",18,TEXT); label(c,"Choose a video to start watching.",14,MUTED); addButton(c,"Open a video file",true,this::pick); return; }
         LinearLayout c=card(body); label(c,displayName(current),16,TEXT); gap(c,12);
-        video=new VideoView(this); video.setBackgroundColor(Color.BLACK); c.addView(video,new LinearLayout.LayoutParams(-1,dp(210))); MediaController mc=new MediaController(this); mc.setAnchorView(video); video.setMediaController(mc);
+        video=new VideoView(this); video.setBackgroundColor(Color.BLACK); c.addView(video,new LinearLayout.LayoutParams(-1,dp(210))); captions=text("",16,TEXT); captions.setGravity(Gravity.CENTER); captions.setPadding(dp(8),dp(6),dp(8),dp(6)); captions.setBackgroundColor(Color.BLACK); c.addView(captions,new LinearLayout.LayoutParams(-1,-2)); try {String sub=prefs.getString("subtitle:"+current,""); if(!sub.isEmpty()) cues=SubtitleService.parse(sub);} catch(Exception ignored) {} MediaController mc=new MediaController(this); mc.setAnchorView(video); video.setMediaController(mc);
         Uri playing=current; video.setOnPreparedListener(mp->{ prepared=true; video.setBackgroundColor(Color.TRANSPARENT); int pos=prefs.getInt("pos:"+playing,0); if(pos>0) video.seekTo(pos); mp.setVolume(prefs.getBoolean("audio",true)?1:0,prefs.getBoolean("audio",true)?1:0); try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(prefs.getFloat("speed",1f))); } catch(Exception ignored) {} loadDub(); handler.removeCallbacks(syncDub); handler.post(syncDub); });
         video.setOnErrorListener((mp,what,extra)->{ prepared=false; toast("Unable to play this video. Check file access and format."); return true; }); video.setVideoURI(current);
         addButton(c,"Play / pause",true,()->{ if(video!=null) { if(video.isPlaying()) video.pause(); else video.start(); } });
         LinearLayout row=new LinearLayout(this); c.addView(row); Button back=button("−10 sec",false,()->seek(-10000)); Button forward=button("+10 sec",false,()->seek(10000)); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,dp(44),1); rp.setMargins(0,dp(8),dp(5),0); row.addView(back,rp); LinearLayout.LayoutParams rp2=new LinearLayout.LayoutParams(0,dp(44),1); rp2.setMargins(dp(5),dp(8),0,0); row.addView(forward,rp2);
-        gap(c,12); label(c,"Use the player controls to seek. Playback position is saved on leaving.",12,MUTED); addButton(c,"Choose another video",false,this::pick);
+        gap(c,12); label(c,"Use the player controls to seek. Playback position is saved on leaving.",12,MUTED);
+        Switch captionToggle=new Switch(this); captionToggle.setText("Show imported captions"); captionToggle.setTextColor(TEXT); captionToggle.setChecked(prefs.getBoolean("captions",true)); captionToggle.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("captions",checked).apply()); c.addView(captionToggle);
+        addButton(c,"Import SRT / VTT captions",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,PICK_SUBTITLE);});
+        addButton(c,"Choose another video",false,this::pick);
         gap(body,20); LinearLayout notes=card(body); label(notes,"TRANSCRIPT NOTES",11,ACCENT); gap(notes,8); label(notes,"Original & translation",19,TEXT); gap(notes,6); label(notes,"Provide or edit a transcript. NVIDIA translation sends text to NVIDIA; on-device speech creates a separate audio track starting at the beginning of the video. It does not align individual sentences.",13,MUTED); gap(notes,12);
         EditText original=input("Original transcript"); original.setSingleLine(false); original.setMinLines(3); notes.addView(original,new LinearLayout.LayoutParams(-1,-2)); gap(notes,10); EditText translated=input("Translated transcript"); translated.setSingleLine(false); translated.setMinLines(3); notes.addView(translated,new LinearLayout.LayoutParams(-1,-2)); String key=current.toString(); original.setText(prefs.getString("original:"+key,"")); translated.setText(prefs.getString("translated:"+key,""));
         addButton(notes,"Save notes",false,()->{ prefs.edit().putString("original:"+key,original.getText().toString()).putString("translated:"+key,translated.getText().toString()).apply(); toast("Notes saved on this device."); });
@@ -167,7 +179,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void generateDub(String content,String key,TextView status) {
         if(generating){toast("Speech generation is already running.");return;} if(!ttsReady){toast("Android text-to-speech is not ready.");return;} content=content.trim(); if(content.isEmpty()){toast("Enter translated text first.");return;} if(content.length()>TextToSpeech.getMaxSpeechInputLength()){toast("Text is too long for the installed speech engine; shorten it.");return;}
         Locale locale=Locale.forLanguageTag(prefs.getString("language","en")); Voice chosen=null;
-        if(tts.getVoices()!=null) for(Voice v:tts.getVoices()) if(!v.isNetworkConnectionRequired() && v.getLocale().getLanguage().equals(locale.getLanguage()) && !v.getFeatures().contains("notInstalled")){chosen=v; if(v.getLocale().equals(locale))break;}
+        if(tts.getVoices()!=null) for(Voice v:tts.getVoices()) if(!v.isNetworkConnectionRequired() && v.getLocale().getLanguage().equals(locale.getLanguage()) && (v.getFeatures()==null || !v.getFeatures().contains("notInstalled"))){chosen=v; if(v.getLocale().equals(locale))break;}
         if(chosen==null){toast("No installed offline voice for this language. Install voice data in Android settings.");return;}
         if(tts.setVoice(chosen)!=TextToSpeech.SUCCESS){toast("Could not select the offline voice.");return;}
         final File output=dubFile(key), temp=new File(getCacheDir(),"speech-"+System.nanoTime()+".wav"); final String id="dub-"+System.nanoTime(); generating=true; status.setText("Generating with offline voice "+chosen.getName()+"…");
