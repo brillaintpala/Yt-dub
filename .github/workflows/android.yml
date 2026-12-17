@@ -1,0 +1,48 @@
+name: Android APK
+on:
+  push:
+    branches: ['arena/**']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional new tag for a prerelease (e.g. v0.1.0-preview)'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dub-studio-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+  prerelease:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dub-studio-debug-apk
+      - name: Publish preview APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh release create "$TAG" app-debug.apk --repo "$REPO" --target "$SHA" --prerelease --title "Dub Studio $TAG" --notes 'Preview build. Signed with the Android debug key; not suitable for production distribution. See README for supported features and limitations.'
