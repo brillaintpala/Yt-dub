@@ -111,7 +111,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     @Override protected void onActivityResult(int request,int result,Intent data) { super.onActivityResult(request,result,data);
         if(request==PICK_BACKGROUND && result==RESULT_OK && data!=null && data.getData()!=null && current!=null) {
             Uri audio=data.getData();try{getContentResolver().takePersistableUriPermission(audio,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException e){toast("The provider did not grant persistent access.");}
-            prefs.edit().putString("background:"+current,audio.toString()).putBoolean("background_enabled:"+current,true).apply();loadBackground();toast("Background audio linked. Ensure it starts at the same time as the video.");return;
+            prefs.edit().putString("background:"+current,audio.toString()).putBoolean("background_enabled:"+current,true).apply();show("Dub Video");toast("Background audio linked. Ensure it starts at the same time as the video.");return;
         }
         if(request==PICK_VOSK && result==RESULT_OK && data!=null && data.getData()!=null){
             if(speechBusy){toast("Another speech operation is running.");return;} speechBusy=true; Uri selected=data.getData(); toast("Importing and validating speech model. Keep the app open.");
