@@ -86,3 +86,5 @@ Successful transcripts are cached for sources that expose reliable file size and
 The caption editor exports the current subtitles in either SRT or WebVTT format.
 
 For videos that permit embedding, **Watch embedded** uses YouTube's official no-cookie embed in a WebView. Playback requires internet and is governed by YouTube; it is not a download or a source of audio for local dubbing. The embed may be unavailable for restricted or non-embeddable videos; open those in YouTube instead.
+
+NVIDIA requests retry selected temporary HTTP and network errors with bounded exponential backoff. A timeout can occur after the provider has processed a request, so a retry may consume additional quota.

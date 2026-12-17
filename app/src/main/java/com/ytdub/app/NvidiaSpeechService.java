@@ -28,10 +28,10 @@ final class NvidiaSpeechService {
             try {
                 if(fields!=null){String boundary="DubStudio"+UUID.randomUUID().toString().replace("-","");c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);
                     try(OutputStream out=c.getOutputStream()){for(Map.Entry<String,String> entry:fields.entrySet()){out.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+entry.getKey()+"\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));out.write(entry.getValue().getBytes(StandardCharsets.UTF_8));out.write("\r\n".getBytes(StandardCharsets.UTF_8));}out.write(("--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8));}}
-                int code=c.getResponseCode();if((code==429||code==500||code==502||code==503||code==504)&&attempt<3){long delay=Math.min(8000,1000L<<attempt);String retry=c.getHeaderField("Retry-After");if(retry!=null)try{delay=Math.min(30000,Math.max(delay,Long.parseLong(retry)*1000));}catch(NumberFormatException ignored){}Thread.sleep(delay);continue;}
+                int code=c.getResponseCode();if((code==429||code==500||code==502||code==503||code==504)&&attempt<3){Thread.sleep(RetryPolicy.delayMillis(attempt,c.getHeaderField("Retry-After")));continue;}
                 if(code!=200)throw new IOException("NVIDIA speech HTTP "+code+(code==401?" (check API key)":code==429?" (rate limit)":" (check model availability, language and voice)"));
                 try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>limit)throw new IOException("NVIDIA response is too large");out.write(b,0,n);}return out.toByteArray();}
-            }finally{c.disconnect();}
+            }catch(IOException e){if(attempt>=3||!RetryPolicy.transientNetwork(e))throw e;Thread.sleep(RetryPolicy.delayMillis(attempt,null));}finally{c.disconnect();}
         } throw new IOException("NVIDIA speech request failed after retries");
     }
 }

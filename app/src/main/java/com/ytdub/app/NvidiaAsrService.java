@@ -20,10 +20,10 @@ final class NvidiaAsrService {
                 try(OutputStream out=c.getOutputStream()){
                     out.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n"+language+"\r\n--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));out.write(wav);out.write(("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8));
                 }
-                int code=c.getResponseCode();if((code==429||code==500||code==502||code==503||code==504)&&attempt<3){long delay=Math.min(8000,1000L<<attempt);String retry=c.getHeaderField("Retry-After");if(retry!=null)try{delay=Math.min(30000,Math.max(delay,Long.parseLong(retry)*1000));}catch(NumberFormatException ignored){}Thread.sleep(delay);continue;}
+                int code=c.getResponseCode();if((code==429||code==500||code==502||code==503||code==504)&&attempt<3){Thread.sleep(RetryPolicy.delayMillis(attempt,c.getHeaderField("Retry-After")));continue;}
                 if(code!=200)throw new IOException("NVIDIA ASR HTTP "+code+(code==401?" (check API key)":code==429?" (rate limit)":" (check language and model access)"));
                 try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>1024*1024)throw new IOException("ASR response too large");out.write(b,0,n);}return new JSONObject(out.toString("UTF-8")).optString("text","").trim();}
-            }finally{c.disconnect();}
+            }catch(IOException e){if(attempt>=3||!RetryPolicy.transientNetwork(e))throw e;Thread.sleep(RetryPolicy.delayMillis(attempt,null));}finally{c.disconnect();}
         }throw new IOException("NVIDIA ASR request failed after retries");
     }
     static byte[] wav(byte[] pcm)throws IOException {

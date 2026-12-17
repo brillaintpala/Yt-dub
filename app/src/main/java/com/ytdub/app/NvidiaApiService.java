@@ -41,13 +41,13 @@ final class NvidiaApiService {
             HttpURLConnection conn=(HttpURLConnection)new URL(BASE+path).openConnection();
             conn.setConnectTimeout(15000); conn.setReadTimeout(90000); conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Authorization","Bearer "+key); conn.setRequestProperty("Accept","application/json");
-            if(body!=null) {conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json"); try(OutputStream out=conn.getOutputStream()) {out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
             try {
+                if(body!=null) {conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json"); try(OutputStream out=conn.getOutputStream()) {out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
                 int code=conn.getResponseCode();
-                if(code==429||code==500||code==502||code==503||code==504) { if(attempt<3) { long delay=Math.min(8000,1000L<<attempt); String retry=conn.getHeaderField("Retry-After"); if(retry!=null) try {delay=Math.min(30000,Math.max(delay,Long.parseLong(retry)*1000));} catch(NumberFormatException ignored){} Thread.sleep(delay); continue; } }
+                if(code==429||code==500||code==502||code==503||code==504) { if(attempt<3) { Thread.sleep(RetryPolicy.delayMillis(attempt,conn.getHeaderField("Retry-After"))); continue; } }
                 if(code<200||code>=300) throw new IOException("NVIDIA returned HTTP "+code+(code==401?" (check your key)":code==429?" (rate limit)":". The selected model may not be available to your account."));
                 try(InputStream in=conn.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {byte[] b=new byte[8192];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>4*1024*1024)throw new IOException("Response too large");out.write(b,0,n);}return out.toString("UTF-8");}
-            } finally {conn.disconnect();}
+            } catch(IOException e){if(attempt>=3||!RetryPolicy.transientNetwork(e))throw e;Thread.sleep(RetryPolicy.delayMillis(attempt,null));} finally {conn.disconnect();}
         }
         throw new IOException("NVIDIA request failed after retries.");
     }
