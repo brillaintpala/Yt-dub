@@ -443,8 +443,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         network.execute(()->{try {List<String> models=new NvidiaApiService(apiKey).models(); runOnUiThread(()->{
             if(isFinishing()||isDestroyed())return;
             if(models.isEmpty()){status.setText("No models returned for this account.");return;}
-            status.setText("Catalog loaded. Not every model supports chat or is available to your account.");
-            new AlertDialog.Builder(this).setTitle("Choose a chat-capable model").setItems(models.toArray(new String[0]),(dialog,which)->{String selected=models.get(which);prefs.edit().putString("nvidia_model",selected).apply();status.setText("Selected model: "+selected);}).setNegativeButton("Cancel",null).show();
+            String selected=prefs.getString("nvidia_model","");if(selected.isEmpty()||!models.contains(selected)){selected=NvidiaApiService.suggestChatModel(models);if(!selected.isEmpty())prefs.edit().putString("nvidia_model",selected).apply();}
+            status.setText((selected.isEmpty()?"Choose a chat model.":"Suggested: "+selected+". ")+"Catalog membership does not guarantee access or chat support.");
+            new AlertDialog.Builder(this).setTitle("Choose a chat-capable model").setItems(models.toArray(new String[0]),(dialog,which)->{String choice=models.get(which);prefs.edit().putString("nvidia_model",choice).apply();status.setText("Selected model: "+choice);}).setNegativeButton("Cancel",null).show();
         });}catch(Exception e){runOnUiThread(()->status.setText("Model discovery failed: "+e.getMessage()));}});
     }
     private void translate(EditText original,EditText translated,TextView status,String key) {

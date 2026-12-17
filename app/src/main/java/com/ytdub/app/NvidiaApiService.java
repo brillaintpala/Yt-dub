@@ -23,6 +23,9 @@ final class NvidiaApiService {
         for(int i=0;i<data.length();i++) {String id=data.getJSONObject(i).optString("id"); if(!id.isEmpty())result.add(id);}
         Collections.sort(result); return result;
     }
+    static String suggestChatModel(List<String> models) {
+        String fallback="";for(String id:models){String name=id.toLowerCase(Locale.ROOT);if((name.contains("instruct")||name.contains("chat"))&&!name.contains("guard")&&!name.contains("embed")&&!name.contains("rerank")){if(name.startsWith("nvidia/"))return id;if(fallback.isEmpty())fallback=id;}}return fallback;
+    }
     Result translate(String model,String language,String text) throws Exception {
         JSONArray messages=new JSONArray();
         messages.put(new JSONObject().put("role","system").put("content","You are a translator. Translate the user's text into the requested language. Preserve line breaks and meaning. Return only the translation, without explanation."));
