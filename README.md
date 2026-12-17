@@ -84,3 +84,5 @@ The Offline Models screen samples the app's process CPU and memory usage and sho
 Successful transcripts are cached for sources that expose reliable file size and last-modified metadata. Cache keys include the source identity, metadata, recognition provider and model/language; sources without enough metadata are transcribed again rather than risking stale results. Android may clear these cached transcripts to reclaim storage.
 
 The caption editor exports the current subtitles in either SRT or WebVTT format.
+
+For videos that permit embedding, **Watch embedded** uses YouTube's official no-cookie embed in a WebView. Playback requires internet and is governed by YouTube; it is not a download or a source of audio for local dubbing. The embed may be unavailable for restricted or non-embeddable videos; open those in YouTube instead.
