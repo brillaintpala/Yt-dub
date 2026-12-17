@@ -9,11 +9,11 @@ An early Android foundation for a video dubbing application. This repository sta
 - Open valid YouTube links in the YouTube app or browser. YouTube playback is handled by the official client, not downloaded or embedded.
 - Download direct HTTPS video files that you are authorized to download using Android Download Manager; check actual system status and open a completed download. The system handles transfer and network interruptions. YouTube URLs are not accepted by this downloader.
 - Edit and save original/translated notes per video and speak the translated text using an installed Android text-to-speech voice. This is a reading aid, **not** synchronized dubbing or translation. TTS availability and offline behavior depend on the selected Android engine and installed voice data.
-- Persist settings locally. The app does not contain or request API keys.
+- Persist settings locally. An optional NVIDIA API key is stored encrypted using Android Keystore.
 
 ## Not yet implemented
 
-NVIDIA model discovery/inference, video transcription, machine translation, generated synchronized audio tracks, background separation, captions/subtitle import/export, offline AI model management/inference, YouTube metadata/audio track discovery, a local HTTP range server, and full download pause/cancel/progress controls are not implemented. Android's media framework streams and seeks content URIs directly; it is not a local HTTP server. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
+video transcription, sentence-synchronized audio tracks, background separation, captions/subtitle import/export, offline AI model management/inference, YouTube metadata/audio track discovery, a local HTTP range server, and full download pause/cancel/progress controls are not implemented. Android's media framework streams and seeks content URIs directly; it is not a local HTTP server. No feature silently falls back to a cloud AI provider. For private or restricted media, use a provider's authorized export and Android's file picker. Do not use this application to circumvent access controls or copyright restrictions.
 
 ## Build / preview release
 
@@ -22,3 +22,9 @@ Android Studio with JDK 17, Android SDK 35 and Gradle 8.9: `gradle assembleDebug
 ## Privacy
 
 Library references, playback position, notes, and settings are stored in the app's private preferences. Files selected through the picker remain with their original provider. Downloads are managed by Android in the public Downloads collection. Removing a library entry does not erase its source. Android's text-to-speech engine may have its own network and privacy policy; select an offline voice in system settings when needed.
+
+## AI translation and speech track
+
+In Settings, save an NVIDIA Build API key and choose a model from the live NVIDIA model catalog. The key is encrypted with a non-exportable Android Keystore key. NVIDIA's catalog may include models that do not support chat or are not available to your account; select an appropriate chat model and check NVIDIA's current pricing and quota. With a video open, enter an original transcript and press **Translate with NVIDIA**. Only transcript text is sent; the app does not upload the video. Successful translations are cached locally. Translation may be inaccurate and should be reviewed.
+
+Select a language tag and install an offline Android TTS voice for it, then generate a speech track from the translated text. The app only chooses voices reported by Android as offline-capable. Engine behavior and voice installation depend on the device; review the engine's privacy policy. Generated audio is stored in private app storage and can be played as a separate track or deleted without touching the video. It starts at the video's beginning; it is **not sentence-level synchronized** and does not preserve speaker timing. Disable original audio in Settings if you don't want both tracks playing. Transcription, automatic segmentation, NVIDIA speech APIs and fully offline translation are not yet implemented.

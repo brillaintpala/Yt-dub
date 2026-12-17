@@ -7,6 +7,15 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.media.MediaPlayer;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
+import android.text.InputType;
+import java.io.File;
+import java.security.MessageDigest;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.os.*;
 import android.provider.OpenableColumns;
 import android.speech.tts.TextToSpeech;
@@ -29,10 +38,28 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long downloadId = -1;
     private boolean prepared;
+    private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private MediaPlayer dub;
+    private SecureKeyStore secure;
+    private boolean generating;
+    private final Runnable syncDub = new Runnable() { public void run() {
+        if(video==null || !prepared) return;
+        try {
+            if(dub!=null) {
+                int position=video.getCurrentPosition();
+                if(video.isPlaying() && position<dub.getDuration()) {
+                    if(Math.abs(dub.getCurrentPosition()-position)>450) dub.seekTo(position);
+                    if(!dub.isPlaying()) { dub.start(); try { dub.setPlaybackParams(dub.getPlaybackParams().setSpeed(prefs.getFloat("speed",1f))); } catch(Exception ignored) {} }
+                } else if(dub.isPlaying()) dub.pause();
+            }
+        } catch(IllegalStateException ignored) {}
+        handler.postDelayed(this,250);
+    }};
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs=getSharedPreferences("studio", MODE_PRIVATE);
+        secure=new SecureKeyStore(this);
         downloadId=prefs.getLong("download_id",-1);
         tts=new TextToSpeech(this,this);
         show("Home");
@@ -52,7 +79,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private void title(String eyebrow,String title,String description) { label(body,eyebrow.toUpperCase(Locale.ROOT),11,ACCENT); gap(body,8); body.addView(heading(title)); gap(body,7); label(body,description,14,MUTED); gap(body,22); }
     private void show(String dest) {
-        savePosition(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
+        savePosition(); handler.removeCallbacks(syncDub); releaseDub(); if(video!=null) { video.stopPlayback(); video=null; } prepared=false;
         page=dest; root=column(); root.setBackgroundColor(BG); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(20),dp(18),dp(20),dp(14));
         TextView brand=text("◉  DUB STUDIO",16,TEXT); brand.setTypeface(null,Typeface.BOLD); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1)); TextView badge=text("ANDROID  /  PREVIEW",10,ACCENT); top.addView(badge); root.addView(top);
@@ -71,7 +98,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         title("Your creative workspace","Make every story travel.","A quieter place to watch, write and prepare your next dub.");
         LinearLayout c=card(body); label(c,"START WITH A VIDEO",11,ACCENT); gap(c,10); label(c,"Bring your own media",21,TEXT); gap(c,7); label(c,"Open a local video for offline playback, or visit a YouTube link in its official player.",14,MUTED);
         addButton(c,"Open a video file  ↗",true,this::pick); gap(c,15); EditText url=input("Paste a YouTube URL"); c.addView(url,new LinearLayout.LayoutParams(-1,dp(48))); addButton(c,"Open on YouTube",false,()->openYoutube(url.getText().toString().trim()));
-        gap(body,22); LinearLayout info=card(body); label(info,"✦  PREVIEW BUILD",11,ACCENT); gap(info,9); label(info,"Dubbing is still in development",17,TEXT); gap(info,6); label(info,"Use the player and transcript notes today. AI transcription, translation and synchronized dubbing are not yet available.",14,MUTED); addButton(info,"Explore your library  →",false,()->show("Library"));
+        gap(body,22); LinearLayout info=card(body); label(info,"✦  PREVIEW BUILD",11,ACCENT); gap(info,9); label(info,"Translate and create a voice track",17,TEXT); gap(info,6); label(info,"Provide a transcript, translate with NVIDIA, then generate speech on your device. Video transcription is not yet available.",14,MUTED); addButton(info,"Explore your library  →",false,()->show("Library"));
     }
     private void openYoutube(String value) { try { Uri u=Uri.parse(value); String host=u.getHost(); if(!"https".equalsIgnoreCase(u.getScheme())||host==null||!(host.equalsIgnoreCase("youtube.com")||host.equalsIgnoreCase("www.youtube.com")||host.equalsIgnoreCase("m.youtube.com")||host.equalsIgnoreCase("youtu.be"))) { toast("Enter a valid HTTPS YouTube URL."); return; } startActivity(new Intent(Intent.ACTION_VIEW,u)); } catch(Exception e) { toast("No app available to open this link."); } }
     private void player() {
@@ -80,14 +107,19 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if(current==null) { LinearLayout c=card(body); label(c,"No video selected",18,TEXT); label(c,"Choose a video to start watching.",14,MUTED); addButton(c,"Open a video file",true,this::pick); return; }
         LinearLayout c=card(body); label(c,displayName(current),16,TEXT); gap(c,12);
         video=new VideoView(this); video.setBackgroundColor(Color.BLACK); c.addView(video,new LinearLayout.LayoutParams(-1,dp(210))); MediaController mc=new MediaController(this); mc.setAnchorView(video); video.setMediaController(mc);
-        Uri playing=current; video.setOnPreparedListener(mp->{ prepared=true; video.setBackgroundColor(Color.TRANSPARENT); int pos=prefs.getInt("pos:"+playing,0); if(pos>0) video.seekTo(pos); mp.setVolume(prefs.getBoolean("audio",true)?1:0,prefs.getBoolean("audio",true)?1:0); try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(prefs.getFloat("speed",1f))); } catch(Exception ignored) {} });
+        Uri playing=current; video.setOnPreparedListener(mp->{ prepared=true; video.setBackgroundColor(Color.TRANSPARENT); int pos=prefs.getInt("pos:"+playing,0); if(pos>0) video.seekTo(pos); mp.setVolume(prefs.getBoolean("audio",true)?1:0,prefs.getBoolean("audio",true)?1:0); try { mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(prefs.getFloat("speed",1f))); } catch(Exception ignored) {} loadDub(); handler.removeCallbacks(syncDub); handler.post(syncDub); });
         video.setOnErrorListener((mp,what,extra)->{ prepared=false; toast("Unable to play this video. Check file access and format."); return true; }); video.setVideoURI(current);
         addButton(c,"Play / pause",true,()->{ if(video!=null) { if(video.isPlaying()) video.pause(); else video.start(); } });
         LinearLayout row=new LinearLayout(this); c.addView(row); Button back=button("−10 sec",false,()->seek(-10000)); Button forward=button("+10 sec",false,()->seek(10000)); LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,dp(44),1); rp.setMargins(0,dp(8),dp(5),0); row.addView(back,rp); LinearLayout.LayoutParams rp2=new LinearLayout.LayoutParams(0,dp(44),1); rp2.setMargins(dp(5),dp(8),0,0); row.addView(forward,rp2);
         gap(c,12); label(c,"Use the player controls to seek. Playback position is saved on leaving.",12,MUTED); addButton(c,"Choose another video",false,this::pick);
-        gap(body,20); LinearLayout notes=card(body); label(notes,"TRANSCRIPT NOTES",11,ACCENT); gap(notes,8); label(notes,"Original & translation",19,TEXT); gap(notes,6); label(notes,"Edit manually. Text-to-speech reads the translation independently; it does not create a synchronized track.",13,MUTED); gap(notes,12);
+        gap(body,20); LinearLayout notes=card(body); label(notes,"TRANSCRIPT NOTES",11,ACCENT); gap(notes,8); label(notes,"Original & translation",19,TEXT); gap(notes,6); label(notes,"Provide or edit a transcript. NVIDIA translation sends text to NVIDIA; on-device speech creates a separate audio track starting at the beginning of the video. It does not align individual sentences.",13,MUTED); gap(notes,12);
         EditText original=input("Original transcript"); original.setSingleLine(false); original.setMinLines(3); notes.addView(original,new LinearLayout.LayoutParams(-1,-2)); gap(notes,10); EditText translated=input("Translated transcript"); translated.setSingleLine(false); translated.setMinLines(3); notes.addView(translated,new LinearLayout.LayoutParams(-1,-2)); String key=current.toString(); original.setText(prefs.getString("original:"+key,"")); translated.setText(prefs.getString("translated:"+key,""));
         addButton(notes,"Save notes",false,()->{ prefs.edit().putString("original:"+key,original.getText().toString()).putString("translated:"+key,translated.getText().toString()).apply(); toast("Notes saved on this device."); });
+        TextView aiStatus=text("",12,MUTED); gap(notes,10); notes.addView(aiStatus);
+        addButton(notes,"Translate with NVIDIA",true,()->translate(original,translated,aiStatus,key));
+        addButton(notes,"Generate offline speech track",true,()->generateDub(translated.getText().toString(),key,aiStatus));
+        addButton(notes,"Delete generated speech track",false,()->{ releaseDub(); File f=dubFile(key); if(!f.exists() || f.delete()) { prefs.edit().putBoolean("dub:"+key,false).apply(); toast("Generated track removed."); } else toast("Could not remove generated track."); });
+        Switch dubbed=new Switch(this); dubbed.setText("Play generated speech track"); dubbed.setTextColor(TEXT); dubbed.setChecked(prefs.getBoolean("dub:"+key,false)); dubbed.setOnCheckedChangeListener((b,enabled)->{ prefs.edit().putBoolean("dub:"+key,enabled).apply(); if(enabled) loadDub(); else releaseDub(); }); gap(notes,12); notes.addView(dubbed);
         addButton(notes,"Read translated text",false,()->{ if(!ttsReady) { toast("Text-to-speech is not ready. Install a voice in Android settings."); return; } String lang=prefs.getString("language","en"); int result=tts.setLanguage(Locale.forLanguageTag(lang)); if(result==TextToSpeech.LANG_MISSING_DATA||result==TextToSpeech.LANG_NOT_SUPPORTED) { toast("Install a compatible voice in Android text-to-speech settings."); return; } String content=translated.getText().toString().trim(); if(content.isEmpty()) { toast("Add translated text first."); return; } tts.speak(content,TextToSpeech.QUEUE_FLUSH,null,"translation"); }); addButton(notes,"Stop reading",false,()->tts.stop());
     }
     private void seek(int delta) { if(video!=null&&prepared) video.seekTo(Math.max(0,Math.min(video.getDuration(),video.getCurrentPosition()+delta))); }
@@ -103,11 +135,57 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         try(Cursor cursor=dm.query(new DownloadManager.Query().setFilterById(downloadId))) { if(cursor==null||!cursor.moveToFirst()) { label(status,"Download not found in Android Download Manager.",14,MUTED); return; } int state=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)); long done=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)); long total=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)); String stateText=state==DownloadManager.STATUS_SUCCESSFUL?"Completed":state==DownloadManager.STATUS_FAILED?"Failed":state==DownloadManager.STATUS_PAUSED?"Paused by Android":state==DownloadManager.STATUS_RUNNING?"Downloading":"Pending"; label(status,stateText,18,TEXT); gap(status,5); label(status,String.format(Locale.ROOT,"%.1f MB%s",done/1048576.0,total>0?String.format(Locale.ROOT," / %.1f MB",total/1048576.0):" / size unknown"),13,MUTED); if(state==DownloadManager.STATUS_FAILED) label(status,"System reason code: "+cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),12,MUTED); if(state==DownloadManager.STATUS_SUCCESSFUL) addButton(status,"Open downloaded video",true,()->{ Uri uri=dm.getUriForDownloadedFile(downloadId); if(uri==null) toast("The downloaded file is unavailable."); else open(uri,"Downloaded video"); }); if(state!=DownloadManager.STATUS_SUCCESSFUL) addButton(status,"Cancel transfer",false,()->{ dm.remove(downloadId); downloadId=-1; prefs.edit().remove("download_id").apply(); show("Downloads"); }); addButton(status,"Refresh status",false,()->show("Downloads")); } catch(Exception e) { label(status,"Unable to read download status.",14,MUTED); }
     }
     private void models() { title("On-device AI","Offline models","Private processing, on your terms."); LinearLayout c=card(body); label(c,"NOT AVAILABLE YET",11,ACCENT); gap(c,10); label(c,"Offline dubbing is in development",19,TEXT); gap(c,8); label(c,"Whisper, translation models and Piper are not bundled or configured in this preview. No model downloads or inference are simulated. Local video playback remains available offline.",14,MUTED); }
+    private static String hash(String value) {
+        try { byte[] bytes=MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8")); StringBuilder b=new StringBuilder(); for(byte x:bytes)b.append(String.format(Locale.ROOT,"%02x",x & 255)); return b.toString(); } catch(Exception e){throw new IllegalStateException(e);}
+    }
+    private File dubFile(String key) { return new File(getFilesDir(),"dub-"+hash(key)+".wav"); }
+    private void releaseDub() { if(dub!=null) { try {dub.release();} catch(Exception ignored) {} dub=null; } }
+    private void loadDub() {
+        releaseDub(); if(current==null || !prefs.getBoolean("dub:"+current,false)) return;
+        File file=dubFile(current.toString()); if(!file.isFile()){toast("Generate a speech track first."); return;}
+        try { dub=new MediaPlayer(); dub.setDataSource(file.getAbsolutePath()); dub.prepare(); } catch(Exception e) { releaseDub(); toast("Cannot play generated speech track."); }
+    }
+    private void discoverModels(TextView status) {
+        final String apiKey; try {apiKey=secure.load();} catch(Exception e){toast("Unable to read the stored key. Save it again.");return;}
+        if(apiKey.isEmpty()){toast("Save an NVIDIA API key first.");return;} status.setText("Loading NVIDIA model catalog…");
+        network.execute(()->{try {List<String> models=new NvidiaApiService(apiKey).models(); runOnUiThread(()->{
+            if(isFinishing()||isDestroyed())return;
+            if(models.isEmpty()){status.setText("No models returned for this account.");return;}
+            status.setText("Catalog loaded. Not every model supports chat or is available to your account.");
+            new AlertDialog.Builder(this).setTitle("Choose a chat-capable model").setItems(models.toArray(new String[0]),(dialog,which)->{String selected=models.get(which);prefs.edit().putString("nvidia_model",selected).apply();status.setText("Selected model: "+selected);}).setNegativeButton("Cancel",null).show();
+        });}catch(Exception e){runOnUiThread(()->status.setText("Model discovery failed: "+e.getMessage()));}});
+    }
+    private void translate(EditText original,EditText translated,TextView status,String key) {
+        String source=original.getText().toString().trim(), lang=prefs.getString("language","en"), model=prefs.getString("nvidia_model","");
+        if(source.isEmpty()){toast("Enter the original transcript first.");return;} if(source.length()>12000){toast("Translate up to 12,000 characters at a time.");return;}
+        if(model.isEmpty()){toast("Discover and select an NVIDIA chat model in Settings first.");return;}
+        final String apiKey; try{apiKey=secure.load();}catch(Exception e){toast("Unable to read the stored key.");return;} if(apiKey.isEmpty()){toast("Save your NVIDIA API key in Settings.");return;}
+        String cache="translation:"+hash(model+"\n"+lang+"\n"+source); String cached=prefs.getString(cache,null);
+        if(cached!=null){translated.setText(cached);status.setText("Loaded cached translation; no API request made.");return;}
+        status.setText("Translating with NVIDIA…"); network.execute(()->{try {NvidiaApiService.Result result=new NvidiaApiService(apiKey).translate(model,lang,source);prefs.edit().putString(cache,result.text).apply(); runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){translated.setText(result.text);status.setText("Translated in "+result.millis+" ms · usage: "+result.usage+". Save notes to keep edits.");}});}catch(Exception e){runOnUiThread(()->status.setText("Translation failed: "+e.getMessage()));}});
+    }
+    private void generateDub(String content,String key,TextView status) {
+        if(generating){toast("Speech generation is already running.");return;} if(!ttsReady){toast("Android text-to-speech is not ready.");return;} content=content.trim(); if(content.isEmpty()){toast("Enter translated text first.");return;} if(content.length()>TextToSpeech.getMaxSpeechInputLength()){toast("Text is too long for the installed speech engine; shorten it.");return;}
+        Locale locale=Locale.forLanguageTag(prefs.getString("language","en")); Voice chosen=null;
+        if(tts.getVoices()!=null) for(Voice v:tts.getVoices()) if(!v.isNetworkConnectionRequired() && v.getLocale().getLanguage().equals(locale.getLanguage()) && !v.getFeatures().contains("notInstalled")){chosen=v; if(v.getLocale().equals(locale))break;}
+        if(chosen==null){toast("No installed offline voice for this language. Install voice data in Android settings.");return;}
+        if(tts.setVoice(chosen)!=TextToSpeech.SUCCESS){toast("Could not select the offline voice.");return;}
+        final File output=dubFile(key), temp=new File(getCacheDir(),"speech-"+System.nanoTime()+".wav"); final String id="dub-"+System.nanoTime(); generating=true; status.setText("Generating with offline voice "+chosen.getName()+"…");
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String utteranceId){} public void onError(String utteranceId){finish(utteranceId,false);} public void onDone(String utteranceId){finish(utteranceId,true);} private void finish(String utteranceId,boolean ok){if(!id.equals(utteranceId))return; runOnUiThread(()->{generating=false; if(ok && temp.isFile() && temp.length()>44){releaseDub(); if(temp.renameTo(output)){prefs.edit().putBoolean("dub:"+key,true).apply();status.setText("Speech track saved. Enable the track toggle to play it."); if(current!=null&&key.equals(current.toString()))loadDub();}else{temp.delete();status.setText("Could not save generated track.");}} else {temp.delete();status.setText("Speech generation failed in the installed engine.");}});}});
+        if(tts.synthesizeToFile(content,null,temp,id)!=TextToSpeech.SUCCESS){generating=false;temp.delete();status.setText("Speech engine rejected the request.");}
+    }
     private void settings() {
         title("Preferences","Make it yours","Playback and text-to-speech preferences are saved on this device.");
         LinearLayout c=card(body); label(c,"PLAYBACK",11,ACCENT); gap(c,8); Switch audio=new Switch(this); audio.setText("Original audio"); audio.setTextColor(TEXT); audio.setChecked(prefs.getBoolean("audio",true)); audio.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("audio",checked).apply()); c.addView(audio); gap(c,14); label(c,"Playback speed",14,TEXT); Spinner speed=new Spinner(this); String[] speeds={"0.75×","1.0×","1.25×","1.5×","2.0×"}; float[] values={.75f,1f,1.25f,1.5f,2f}; ArrayAdapter<String> sa=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,speeds); speed.setAdapter(sa); int selected=1; for(int i=0;i<values.length;i++)if(values[i]==prefs.getFloat("speed",1f))selected=i; speed.setSelection(selected); speed.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){ public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){prefs.edit().putFloat("speed",values[pos]).apply();} public void onNothingSelected(android.widget.AdapterView<?> p){} }); c.addView(speed); gap(c,8); label(c,"Changes apply the next time a video is opened.",12,MUTED);
+        gap(body,16); LinearLayout ai=card(body); label(ai,"NVIDIA AI TRANSLATION",11,ACCENT); gap(ai,8); label(ai,"API credential",15,TEXT); gap(ai,6);
+        label(ai,"Your key is encrypted with Android Keystore. Translation sends transcript text to NVIDIA and may consume your quota. Models and prices depend on your account.",13,MUTED); gap(ai,10);
+        EditText apiKey=input("Paste NVIDIA API key"); apiKey.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); ai.addView(apiKey,new LinearLayout.LayoutParams(-1,dp(48)));
+        TextView modelStatus=text("Selected model: "+prefs.getString("nvidia_model","none"),12,MUTED); gap(ai,10); ai.addView(modelStatus);
+        addButton(ai,"Save API key",true,()->{String value=apiKey.getText().toString().trim(); if(value.isEmpty()){toast("Enter an API key.");return;} try {secure.save(value);apiKey.setText("");toast("Key stored securely on this device.");}catch(Exception e){toast("Unable to store key securely on this device.");}});
+        addButton(ai,"Discover and select NVIDIA model",false,()->discoverModels(modelStatus));
+        addButton(ai,"Remove API key",false,()->{secure.clear();toast("API key removed.");});
         gap(body,16); LinearLayout voice=card(body); label(voice,"TEXT-TO-SPEECH",11,ACCENT); gap(voice,8); label(voice,"Language tag",15,TEXT); gap(voice,7); label(voice,"For example en, hi, ml or es. Voice data must be installed in Android settings.",13,MUTED); gap(voice,9); EditText lang=input("en"); lang.setText(prefs.getString("language","en")); voice.addView(lang,new LinearLayout.LayoutParams(-1,dp(48))); addButton(voice,"Save language",false,()->{ String value=lang.getText().toString().trim(); if(value.isEmpty()||Locale.forLanguageTag(value).getLanguage().isEmpty()) { toast("Enter a valid language tag."); return; } prefs.edit().putString("language",value).apply(); toast("Language saved."); }); addButton(voice,"Android voice settings",false,()->{ try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch(Exception e) { toast("Open text-to-speech settings on your device."); } });
     }
-    @Override protected void onPause() { savePosition(); super.onPause(); }
-    @Override protected void onDestroy() { if(video!=null) video.stopPlayback(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onPause() { savePosition(); if(video!=null && video.isPlaying()) video.pause(); if(dub!=null && dub.isPlaying()) dub.pause(); super.onPause(); }
+    @Override protected void onDestroy() { if(video!=null) video.stopPlayback(); releaseDub(); network.shutdownNow(); if(tts!=null) {tts.stop(); tts.shutdown();} handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 }
