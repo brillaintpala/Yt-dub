@@ -3,3 +3,6 @@
 local.properties
 *.jks
 *.keystore
+
+app/src/androidTest/assets/test-model.zip
+app/src/androidTest/assets/real-speech.mp4

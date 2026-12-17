@@ -34,4 +34,13 @@ public class DeviceSmokeTest {
             try(LocalMediaServer server=new LocalMediaServer(new ContentMediaSource(context,uri))){android.media.MediaPlayer player=new android.media.MediaPlayer();try{player.setDataSource(server.url());player.prepare();assertTrue("Expected two-second video",player.getDuration()>=1500);player.start();player.seekTo(500);Thread.sleep(300);assertTrue(player.isPlaying());}finally{player.release();}}
         }finally{file.delete();}
     }
+    @Test public void importsModelAndTranscribesSpeechOffline() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();File dir=new File(context.getFilesDir(),"downloads");assertTrue(dir.isDirectory()||dir.mkdirs());File zip=new File(dir,"test-model.zip"),video=new File(dir,"real-speech.mp4");
+        android.content.res.AssetManager assets=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getContext().getAssets();
+        try {
+            for(String name:new String[]{"test-model.zip","real-speech.mp4"}){File target=name.endsWith(".zip")?zip:video;try(InputStream in=assets.open(name);FileOutputStream out=new FileOutputStream(target)){byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}}
+            Uri modelUri=FileProvider.getUriForFile(context,context.getPackageName()+".files",zip);VoskModelManager.install(context,modelUri,"30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498",message->{});
+            Uri videoUri=FileProvider.getUriForFile(context,context.getPackageName()+".files",video);java.util.List<SubtitleService.Cue> cues=VideoTranscriptionService.transcribe(context,videoUri,(position,duration)->{});StringBuilder transcript=new StringBuilder();for(SubtitleService.Cue cue:cues)transcript.append(cue.text).append(' ');assertTrue("Expected recognized words, got: "+transcript,transcript.toString().contains("zero"));assertTrue("Expected timed cues",cues.get(0).end>cues.get(0).start);
+        }finally{zip.delete();video.delete();VoskModelManager.delete(VoskModelManager.installed(context));}
+    }
 }
